@@ -1,0 +1,3 @@
+# 运行时依赖（只有守护进程需要）
+# Windows 离线安装可直接用 dist/wheels 里的 wheel，无需联网。
+paramiko>=3.0

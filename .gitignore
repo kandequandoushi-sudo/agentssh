@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# 本地运行状态（含密码、会话、日志），绝不入库
+.rsh/
+*.log
+
+# 打包产物
+dist/*.zip
+*.whl.lock
+
+# 编辑器和系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentssh"
+version = "1.0.0"
+description = "Persistent SSH shell bridge for AI agents: one local command per remote step, JSON in and JSON out."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "agentssh contributors" }]
+keywords = ["ssh", "agent", "mcp", "automation", "pty", "shell"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: System :: Shells",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = ["paramiko>=3.0"]
+
+[project.optional-dependencies]
+dev = []
+
+[project.scripts]
+rsh = "agent_ssh.cli:main"
+rsh-mcp = "agent_ssh.mcp:main"
+
+[project.urls]
+Homepage = "https://github.com/kandequandoushi-sudo/agentssh"
+Documentation = "https://github.com/kandequandoushi-sudo/agentssh#readme"
+Issues = "https://github.com/kandequandoushi-sudo/agentssh/issues"
+Source = "https://github.com/kandequandoushi-sudo/agentssh"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = ["rsh", "rsh_mcp"]
+packages = ["agent_ssh"]
