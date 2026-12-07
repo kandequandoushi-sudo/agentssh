@@ -579,28 +579,44 @@ class ShellSession:
         self.sudo_unlocked_until = 0.0
         return False, result.output
 
-    def resolve_paths(self, paths: List[str]) -> List[str]:
-        """Resolve remote paths (following symlinks) with ``readlink -m``."""
+    def resolve_paths(self, paths: List[str]) -> Optional[List[str]]:
+        """Resolve remote paths (following symlinks), failing closed.
+
+        Uses ``readlink -f`` on the path itself when it exists, otherwise on its
+        parent directory (so creating a new file still resolves parent symlinks).
+        Returns ``None`` when the remote lacks ``readlink -f``; callers must then
+        refuse the operation instead of silently skipping the symlink check.
+        """
         if not paths:
             return []
         quoted = " ".join(shlex.quote(p) for p in paths)
-        try:
-            result = self.run_simple("readlink -m -- %s" % quoted, timeout=10)
-        except SessionError:
-            raise
-        if result.code != 0 and result.code != 1:
-            # readlink missing/unsupported: callers fall back to lexical checks
-            return []
+        script = (
+            "command -v readlink >/dev/null 2>&1 || exit 3; "
+            "readlink -f / >/dev/null 2>&1 || exit 4; "
+            "for p in %s; do "
+            'if [ -e "$p" ] || [ -L "$p" ]; then readlink -f "$p" 2>/dev/null; '
+            'else d=$(dirname "$p"); b=$(basename "$p"); '
+            'r=$(readlink -f "$d" 2>/dev/null) || r="$d"; '
+            "printf '%%s/%%s\\n' \"${r%%/}\" \"$b\"; fi; done"
+        ) % quoted
+        result = self.run_simple(script, timeout=10)
+        if result.code != 0:
+            return None
+        lines = [line.strip() for line in result.output.splitlines() if line.strip()]
+        if len(lines) != len(paths):
+            return None
         resolved: List[str] = []
-        for line in result.output.splitlines():
-            line = line.strip()
-            if line.startswith("/"):
-                resolved.append(posixpath.normpath(line))
+        for line in lines:
+            if not line.startswith("/"):
+                return None
+            resolved.append(posixpath.normpath(line))
         return resolved
 
     def real_path(self, path: str) -> str:
         resolved = self.resolve_paths([path])
-        return resolved[0] if resolved else posixpath.normpath(path)
+        if not resolved:
+            return posixpath.normpath(path)
+        return resolved[0]
 
     # -- file transfer -----------------------------------------------------
     def _sftp(self):

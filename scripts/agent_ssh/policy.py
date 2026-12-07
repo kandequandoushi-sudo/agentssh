@@ -559,21 +559,24 @@ MODE2_DENY = {
 }
 
 # Interpreters invoked with an inline program are impossible to inspect.
+# (letters, long_options): a short option is rejected when *any* of its letters
+# appears in the option cluster, so ``-c'code'`` and ``bash -lc 'code'`` are
+# caught as well as the plain ``-c code`` form.
 MODE2_INLINE_DENY = {
-    "python": {"-c"},
-    "python3": {"-c"},
-    "python2": {"-c"},
-    "perl": {"-e", "-E"},
-    "ruby": {"-e"},
-    "node": {"-e", "--eval"},
-    "php": {"-r"},
-    "bash": {"-c"},
-    "sh": {"-c"},
-    "zsh": {"-c"},
-    "dash": {"-c"},
-    "fish": {"-c"},
-    "pwsh": {"-c", "-Command"},
-    "powershell": {"-c", "-Command"},
+    "python": (("c",), ()),
+    "python3": (("c",), ()),
+    "python2": (("c",), ()),
+    "perl": (("e", "E"), ()),
+    "ruby": (("e",), ()),
+    "node": (("e",), ("--eval",)),
+    "php": (("r",), ()),
+    "bash": (("c",), ()),
+    "sh": (("c",), ()),
+    "zsh": (("c",), ()),
+    "dash": (("c",), ()),
+    "fish": (("c",), ()),
+    "pwsh": (("c",), ("-Command",)),
+    "powershell": (("c",), ("-Command",)),
 }
 
 WRITE_PATH_COMMANDS = {
@@ -602,6 +605,85 @@ WRITE_PATH_COMMANDS = {
     "find",
     "make",
     "cmake",
+    "shred",
+    "mkfifo",
+    "mknod",
+}
+
+# Git subcommands that only read.  Mutating subcommands are deliberately absent.
+GIT_READONLY_SUBCOMMANDS = {
+    "status",
+    "log",
+    "diff",
+    "show",
+    "branch",
+    "tag",
+    "rev-parse",
+    "rev-list",
+    "describe",
+    "ls-files",
+    "ls-tree",
+    "blame",
+    "remote",
+    "config",
+    "shortlog",
+    "reflog",
+    "cat-file",
+    "grep",
+    "show-ref",
+    "for-each-ref",
+    "merge-base",
+    "count-objects",
+    "verify-commit",
+    "verify-tag",
+    "name-rev",
+    "check-ignore",
+    "check-attr",
+}
+
+# Flags that turn ``git branch`` / ``git tag`` into a write operation.
+GIT_BRANCH_TAG_MUTATING = {
+    "-d",
+    "-D",
+    "--delete",
+    "-m",
+    "-M",
+    "--move",
+    "-c",
+    "-C",
+    "--copy",
+    "-f",
+    "--force",
+    "-u",
+    "--set-upstream-to",
+    "--unset-upstream",
+    "--edit-description",
+    "--create-reflog",
+}
+
+# Read-only selectors that make positional arguments safe for branch/tag.
+GIT_READ_SELECTORS = {
+    "-l",
+    "--list",
+    "--contains",
+    "--merged",
+    "--no-merged",
+    "--points-at",
+    "--format",
+    "--sort",
+    "--columns",
+    "--omit-empty",
+    "-a",
+    "--all",
+    "-r",
+    "--remotes",
+    "-v",
+    "-vv",
+    "--verbose",
+    "--show-current",
+    "--no-color",
+    "--color",
+    "--verify",
 }
 
 SESSION_KILLERS = {"exit", "logout", "exec"}
@@ -622,6 +704,7 @@ DANGEROUS_PATTERNS = [
     r"\brm\s+(?:-[A-Za-z]+\s+)*[^\n]*\s+\*(?:\s|$)",
     r"\b(?:shutdown|reboot|poweroff|halt)\b",
     r"\b(?:init|telinit)\s+[06]\b",
+    r"\bfind\b[^\n]*\s-delete\b",
 ]
 
 _DANGEROUS_RE = [re.compile(p) for p in DANGEROUS_PATTERNS]
@@ -657,6 +740,42 @@ def _skip_global_options(words: Sequence[str], with_value: Sequence[str]) -> int
             continue
         break
     return index
+
+
+def _has_inline_option(name: str, args: Sequence[str]) -> bool:
+    """Detect interpreter inline-code flags, including attached/clustered forms."""
+    spec = MODE2_INLINE_DENY.get(name)
+    if not spec:
+        return False
+    letters, long_options = spec
+    for arg in args:
+        if not isinstance(arg, str) or not arg.startswith("-") or arg == "-":
+            continue
+        lowered = arg.lower()
+        if arg.startswith("--"):
+            base = lowered.split("=", 1)[0]
+            for option in long_options:
+                if base == option.lower():
+                    return True
+            continue
+        body = arg[1:]
+        if letters and any(letter in body for letter in letters):
+            return True
+        for option in long_options:
+            if lowered == option.lower():
+                return True
+    return False
+
+
+def _has_recursive_flag(args: Sequence[str]) -> bool:
+    for arg in args:
+        if arg == "--recursive":
+            return True
+        if arg.startswith("-") and not arg.startswith("--") and arg != "-":
+            body = arg[1:]
+            if "r" in body or "R" in body:
+                return True
+    return False
 
 
 def contains_sudo(parsed: Parsed) -> bool:
@@ -769,7 +888,14 @@ class Policy:
 
         write_paths: List[str] = []
         for segment in parsed.segments:
-            words, _assignments = _strip_assignments(segment.words)
+            words, assignments = _strip_assignments(segment.words)
+            if self.mode == 1 and assignments:
+                return self._deny(
+                    "POLICY_DENIED",
+                    "模式1 不允许环境变量赋值（%s）" % " ".join(assignments),
+                    "赋值会改变后续命令的行为（PATH/GIT_PAGER/LD_PRELOAD 等），只读模式已禁止",
+                    parsed,
+                )
             if not words:
                 continue
             name = _basename(words[0])
@@ -817,14 +943,18 @@ class Policy:
         for redirect in segment.redirects:
             base = _redir_kind(redirect.op) or redirect.op
             if base in (">", ">>", ">|", "&>", "&>>"):
+                if redirect.target in _SAFE_SINKS:
+                    continue
                 return self._deny(
                     "POLICY_DENIED",
                     "模式1 不允许写文件（重定向 %s）" % redirect.op,
-                    "只读模式不能创建/覆盖文件",
+                    "只读模式不能创建/覆盖文件；/dev/null 等安全接收端除外",
                     parsed,
                 )
-            if base == ">&" and not redirect.target.strip("0123456789-"):
-                return self._deny("POLICY_DENIED", "模式1 不允许该描述符重定向", parsed=parsed)
+            if base == ">&":
+                target = redirect.target.strip()
+                if target and not all(ch.isdigit() or ch == "-" for ch in target):
+                    return self._deny("POLICY_DENIED", "模式1 不允许该描述符重定向", parsed=parsed)
 
         error = self._readonly_arg_error(name, args)
         if error:
@@ -901,31 +1031,64 @@ class Policy:
             if "-i" in args or "--inplace" in args:
                 return "yq -i 会写文件，模式1禁止"
         if name == "git":
-            sub_index = _skip_global_options(args, ("-C", "-c"))
-            sub = args[sub_index] if sub_index < len(args) else ""
-            allowed = {
-                "status",
-                "log",
-                "diff",
-                "show",
-                "branch",
-                "tag",
-                "rev-parse",
-                "describe",
-                "ls-files",
-                "blame",
-                "remote",
-                "config",
-                "shortlog",
-                "reflog",
-                "cat-file",
-                "grep",
-            }
-            if sub not in allowed:
-                return "模式1 只允许 git 查询类子命令"
-            if sub == "config" and not any(a.startswith("--get") for a in args):
-                return "模式1 的 git config 仅允许 --get 查询"
-            if sub == "remote" and "-v" not in args:
+            return self._check_git_readonly(args)
+        return None
+
+    def _check_git_readonly(self, args: List[str]) -> Optional[str]:
+        """Mode 1: only read-only git, with no pager/config/exec hooks."""
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            base = arg.split("=", 1)[0]
+            if base in ("-c", "--config-env", "--exec-path", "-p", "--paginate"):
+                return "模式1 不允许 git 的 %s 选项（可改变行为或执行外部程序）" % base
+            if base == "-C":
+                index += 2
+                continue
+            if base in ("--git-dir", "--work-tree", "--namespace", "--super-prefix"):
+                index += 2
+                continue
+            if arg.startswith("-") and arg != "-":
+                index += 1
+                continue
+            break
+        sub = args[index] if index < len(args) else ""
+        if not sub:
+            if any(a in ("--version", "--help", "-h") for a in args):
+                return None
+            return "模式1 的 git 命令缺少可识别的子命令"
+        if sub not in GIT_READONLY_SUBCOMMANDS:
+            return "模式1 只允许 git 查询类子命令"
+        rest = args[index + 1 :]
+        if sub in ("diff", "show", "log", "grep", "blame", "cat-file"):
+            for arg in rest:
+                base = arg.split("=", 1)[0]
+                if base in (
+                    "--output",
+                    "--ext-diff",
+                    "--textconv",
+                    "--filters",
+                    "--open-files-in-pager",
+                    "-O",
+                ):
+                    return "模式1 的 git %s 不允许 %s（会写文件或执行外部程序）" % (sub, base)
+        if sub in ("branch", "tag"):
+            for arg in rest:
+                base = arg.split("=", 1)[0]
+                if (
+                    base in GIT_BRANCH_TAG_MUTATING
+                    or arg.startswith("--set-upstream-to=")
+                    or base.startswith("--force")
+                ):
+                    return "模式1 的 git %s 不允许写操作（%s）" % (sub, arg)
+            positionals = [a for a in rest if not a.startswith("-")]
+            if positionals and not any(a.split("=", 1)[0] in GIT_READ_SELECTORS for a in rest):
+                return "模式1 的 git %s 只能查看；创建/删除/改名/打标签属于写操作" % sub
+        if sub == "config":
+            if not any(a.startswith("--get") or a in ("--list", "-l") for a in rest):
+                return "模式1 的 git config 仅允许 --get/--list 查询"
+        if sub == "remote":
+            if "-v" not in rest and "--verbose" not in rest:
                 return "模式1 的 git remote 仅允许 -v"
         return None
 
@@ -938,7 +1101,10 @@ class Policy:
         parsed: Parsed,
         write_paths: List[str],
         force: bool = False,
+        depth: int = 0,
     ) -> Optional[Decision]:
+        if depth > 4:
+            return self._deny("POLICY_DENIED", "命令包装层数过多，模式2 已阻止", parsed=parsed)
         if is_dangerous(parsed.raw) and not force:
             return self._deny(
                 "DANGEROUS_COMMAND",
@@ -957,28 +1123,21 @@ class Policy:
             )
         if name.startswith("mkfs"):
             return self._deny("POLICY_DENIED", "模式2 禁止格式化命令", parsed=parsed)
-        inline = MODE2_INLINE_DENY.get(name)
-        if inline and any(arg in inline for arg in args):
+        if name in ("command", "builtin"):
+            return self._check_wrapper(name, args, segment, parsed, write_paths, force, depth)
+        if _has_inline_option(name, args):
             return self._deny(
                 "POLICY_DENIED",
-                "模式2 不允许 %s 的内联代码（-c/-e），无法校验写入路径" % name,
+                "模式2 不允许 %s 的内联代码（-c/-e 或组合短选项），无法校验写入路径" % name,
                 "把代码写成工作目录里的脚本文件再执行",
                 parsed,
             )
         if name == "git":
             if any(a == "push" for a in args):
                 return self._deny("POLICY_DENIED", "模式2 不允许 git push", parsed=parsed)
-            for index, arg in enumerate(args):
-                if arg == "-C" and index + 1 < len(args):
-                    error = self._check_path(args[index + 1], "git -C 目录", write_paths)
-                    if error:
-                        return self._deny("POLICY_DENIED", error, "模式2 只能在 %s 内操作" % self.root, parsed)
-                if arg == "clone":
-                    positional = [a for a in args[index + 1 :] if not a.startswith("-")]
-                    if len(positional) >= 2:
-                        error = self._check_path(positional[-1], "git clone 目标", write_paths)
-                        if error:
-                            return self._deny("POLICY_DENIED", error, "模式2 只能在 %s 内操作" % self.root, parsed)
+            error = self._check_git_write_paths(args, write_paths)
+            if error:
+                return self._deny("POLICY_DENIED", error, "模式2 只能在 %s 内操作" % self.root, parsed)
         if name in ("pushd", "popd"):
             return self._deny("POLICY_DENIED", "模式2 不允许 pushd/popd（可绕过目录限制）", parsed=parsed)
 
@@ -999,17 +1158,180 @@ class Policy:
                 return self._deny("POLICY_DENIED", error, "模式2 只能在 %s 内切换目录" % self.root, parsed)
             return None
 
+        if name in ("rm", "shred") and not force and self._deletes_root(name, args):
+            return self._deny(
+                "DANGEROUS_COMMAND",
+                "命令会删除工作根目录或家目录（%s），模式2 需要 --force 才执行" % self.root,
+                "确认要清空工作目录后再加 --force；更推荐删除具体子目录",
+                parsed,
+            )
+
         if name in WRITE_PATH_COMMANDS:
             error = self._check_write_command(name, args, write_paths)
             if error:
                 return self._deny("POLICY_DENIED", error, "模式2 只能修改 %s 及其子目录" % self.root, parsed)
         return None
 
+    def _check_wrapper(
+        self,
+        name: str,
+        args: List[str],
+        segment: SimpleCommand,
+        parsed: Parsed,
+        write_paths: List[str],
+        force: bool,
+        depth: int,
+    ) -> Optional[Decision]:
+        """Unwrap ``command``/``builtin`` so the wrapped word is checked normally."""
+        if not args:
+            return None
+        if args[0] in ("-v", "-V"):
+            return None
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            if arg == "--":
+                index += 1
+                break
+            if arg.startswith("-") and arg != "-":
+                index += 1
+                continue
+            break
+        if index >= len(args):
+            return None
+        sub = _basename(args[index])
+        if sub in ("command", "builtin"):
+            return self._deny("POLICY_DENIED", "模式2 不允许嵌套的 command/builtin 包装", parsed=parsed)
+        return self._check_mode2(
+            sub,
+            args[index + 1 :],
+            segment,
+            parsed,
+            write_paths,
+            force,
+            depth + 1,
+        )
+
+    def _check_git_write_paths(self, args: List[str], paths: List[str]) -> Optional[str]:
+        """Mode 2: catch git options that write outside the workspace."""
+        for index, arg in enumerate(args):
+            for option in ("-C", "--git-dir", "--work-tree", "--separate-git-dir"):
+                if arg == option and index + 1 < len(args):
+                    error = self._check_path(args[index + 1], "git %s 目录" % option, paths)
+                    if error:
+                        return error
+                elif arg.startswith(option + "="):
+                    error = self._check_path(arg.split("=", 1)[1], "git %s 目录" % option, paths)
+                    if error:
+                        return error
+
+        if "config" in args:
+            reading = any(a.startswith("--get") or a in ("--list", "-l") for a in args)
+            if not reading and any(a in ("--global", "--system") for a in args):
+                return "模式2 不允许修改全局 git 配置（--global/--system）"
+            for index, arg in enumerate(args):
+                if arg in ("-f", "--file") and index + 1 < len(args):
+                    error = self._check_path(args[index + 1], "git config 文件", paths)
+                    if error:
+                        return error
+                elif arg.startswith("--file="):
+                    error = self._check_path(arg.split("=", 1)[1], "git config 文件", paths)
+                    if error:
+                        return error
+
+        def positional_after(word: str) -> List[str]:
+            try:
+                start = args.index(word)
+            except ValueError:
+                return []
+            return [a for a in args[start + 1 :] if not a.startswith("-") and a != "--"]
+
+        def option_value(names: Sequence[str]) -> Optional[str]:
+            for index, arg in enumerate(args):
+                if arg in names and index + 1 < len(args):
+                    return args[index + 1]
+                for option in names:
+                    if option.startswith("--") and arg.startswith(option + "="):
+                        return arg.split("=", 1)[1]
+            return None
+
+        if "clone" in args:
+            positional = positional_after("clone")
+            if len(positional) >= 2:
+                error = self._check_path(positional[-1], "git clone 目标", paths)
+                if error:
+                    return error
+        if "init" in args:
+            positional = positional_after("init")
+            if positional:
+                error = self._check_path(positional[-1], "git init 目标", paths)
+                if error:
+                    return error
+        if "archive" in args:
+            raw = option_value(("-o", "--output"))
+            if raw:
+                error = self._check_path(raw, "git archive 输出", paths)
+                if error:
+                    return error
+        if "format-patch" in args:
+            raw = option_value(("-o", "--output-directory"))
+            if raw:
+                error = self._check_path(raw, "git format-patch 输出目录", paths)
+                if error:
+                    return error
+        if "bundle" in args and "create" in args:
+            positional = positional_after("create")
+            if positional:
+                error = self._check_path(positional[0], "git bundle 输出", paths)
+                if error:
+                    return error
+        if "worktree" in args:
+            positional = positional_after("worktree")
+            if positional and positional[0] in ("add", "move", "remove") and len(positional) >= 2:
+                for raw in positional[1:]:
+                    error = self._check_path(raw, "git worktree 路径", paths)
+                    if error:
+                        return error
+        return None
+
+    def _glob_dir(self, raw: str) -> str:
+        glob_at = min([raw.find(ch) for ch in "*?[" if raw.find(ch) >= 0], default=-1)
+        if glob_at == 0:
+            return self.cwd
+        if glob_at < 0:
+            return self.cwd
+        prefix = raw[:glob_at]
+        if prefix.endswith("/"):
+            return util.normalize_remote(prefix, self.cwd, self.home)
+        return posixpath.dirname(util.normalize_remote(prefix, self.cwd, self.home)) or "/"
+
+    def _deletes_root(self, name: str, args: List[str]) -> bool:
+        """True when rm/shred would wipe the workspace root or home itself."""
+        targets = [a for a in args if not a.startswith("-") and a != "--"]
+        if name == "shred":
+            for raw in targets:
+                if util.normalize_remote(raw, self.cwd, self.home) in (self.root, self.home):
+                    return True
+            return False
+
+        recursive = _has_recursive_flag(args)
+        for raw in targets:
+            glob_at = min([raw.find(ch) for ch in "*?[" if raw.find(ch) >= 0], default=-1)
+            if glob_at >= 0:
+                base = posixpath.basename(raw.rstrip("/"))
+                if base in ("*", ".*") and self._glob_dir(raw) in (self.root, self.home):
+                    return True
+                continue
+            resolved = util.normalize_remote(raw, self.cwd, self.home)
+            if recursive and resolved in (self.root, self.home):
+                return True
+        return False
+
     def _check_write_command(self, name: str, args: List[str], paths: List[str]) -> Optional[str]:
         def positional() -> List[str]:
             return [a for a in args if not a.startswith("-") and a != "--"]
 
-        if name in ("rm", "rmdir", "touch", "mkdir", "truncate", "tee", "ln"):
+        if name in ("rm", "rmdir", "touch", "mkdir", "truncate", "tee", "ln", "shred", "mkfifo", "mknod"):
             for raw in positional():
                 error = self._add_path(raw, "%s 参数" % name, paths)
                 if error:

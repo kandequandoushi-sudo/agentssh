@@ -8,8 +8,8 @@ launcher does, at the moment the user picks a saved device.
 
 Entry shape::
 
-    {"name": "树莓派", "host": "172.16.153.225", "port": 22,
-     "user": "zhuhaoyu-pi", "mode": 4, "root": null,
+    {"name": "树莓派", "host": "192.168.1.50", "port": 22,
+     "user": "pi", "mode": 4, "root": null,
      "secret": {"scheme": "dpapi", "data": "..."}, "updated": "..."}
 """
 

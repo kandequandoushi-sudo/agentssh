@@ -105,6 +105,10 @@ class Daemon:
         # In-memory session specs (include the password for reconnects).  These
         # are NEVER persisted: closing the launcher window forgets everything.
         self.specs: Dict[str, Dict[str, Any]] = {}
+        # Lightweight, lock-free-for-readers snapshot used by list/status so a
+        # long-running exec never makes status calls time out.
+        self.meta_lock = threading.Lock()
+        self.meta: Dict[str, Dict[str, Any]] = {}
         self.started = time.time()
         self.stop_event = threading.Event()
         self.port = 0
@@ -115,6 +119,26 @@ class Daemon:
         self.on_event: Optional[Callable[[str], None]] = None
 
     # -- session lifecycle -------------------------------------------------
+    def _set_meta(self, name: str, session: ShellSession) -> None:
+        entry = self._session_info(session)
+        entry["connected"] = True
+        entry["created"] = self.specs.get(name, {}).get("created")
+        with self.meta_lock:
+            self.meta[name] = entry
+
+    def _update_meta_cwd(self, name: str, cwd: Optional[str]) -> None:
+        with self.meta_lock:
+            entry = self.meta.get(name)
+            if entry is None:
+                return
+            entry["cwd"] = cwd
+            entry["connected"] = cwd is not None
+            entry["last_used"] = time.time()
+
+    def _drop_meta(self, name: str) -> None:
+        with self.meta_lock:
+            self.meta.pop(name, None)
+
     def _session_name(self, payload: Dict[str, Any]) -> str:
         with self.lock:
             return _resolve_session(payload, self.specs, self.sessions)
@@ -185,6 +209,7 @@ class Daemon:
 
             self.sessions[name] = session
             self.specs[name] = spec
+            self._set_meta(name, session)
             info = self._session_info(session)
             info["fingerprint"] = session.fingerprint
             return info
@@ -205,6 +230,7 @@ class Daemon:
 
     def _close_session(self, name: str) -> bool:
         session = self.sessions.pop(name, None)
+        self._drop_meta(name)
         if session is not None:
             try:
                 session.close()
@@ -252,6 +278,7 @@ class Daemon:
             session.close()
             raise
         self.sessions[name] = session
+        self._set_meta(name, session)
         return session
 
     # -- policy helpers ----------------------------------------------------
@@ -269,6 +296,8 @@ class Daemon:
         if not decision.write_paths:
             return None
         resolved = session.resolve_paths(decision.write_paths)
+        if resolved is None:
+            return "远端没有可用的 readlink -f，无法校验符号链接；模式2 已拒绝写入"
         for path in resolved:
             if not util.is_within(path, real_root):
                 return "路径 %s 解析后落在 %s 之外（符号链接逃逸），模式2已阻止" % (path, real_root)
@@ -323,7 +352,10 @@ class Daemon:
 
             sudo_password = None
             abort_on_prompt = True
-            if session.mode == 4:
+            if session.mode == 4 and decision.needs_sudo:
+                # Only feed the stored password when this command actually starts
+                # a sudo segment.  Nested prompts (ssh/docker/other tools) are
+                # never answered with the SSH password.
                 sudo_password = session.sudo_password
                 abort_on_prompt = False
             elif session.mode == 3 and decision.needs_sudo:
@@ -355,10 +387,12 @@ class Daemon:
                     sudo_password=sudo_password,
                     abort_on_sudo_prompt=abort_on_prompt,
                 )
+                self._update_meta_cwd(name, result.cwd)
             except SessionDead as exc:
                 # Drop the dead session; the in-memory spec stays so the next
                 # call reconnects with the password typed at launch.
                 self.sessions.pop(name, None)
+                self._update_meta_cwd(name, None)
                 code = exc.code or "SESSION_DEAD"
                 return {
                     "ok": False,
@@ -374,8 +408,7 @@ class Daemon:
                     "reconnected": False,
                 }
 
-            if result.sudo_wrong:
-                return {
+            if result.sudo_wrong:                return {
                     "ok": False,
                     "session": name,
                     "needs_sudo": True,
@@ -473,27 +506,10 @@ class Daemon:
         return _ok(session=name, closed=closed, was_live=was_live, message=message)
 
     def op_list(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        with self.lock:
-            items = []
-            for key, spec in self.specs.items():
-                name = key
-                live = self.sessions.get(name)
-                if live is not None:
-                    info = self._session_info(live)
-                    info["connected"] = True
-                else:
-                    info = {
-                        "session": name,
-                        "host": spec.get("host"),
-                        "port": spec.get("port", 22),
-                        "user": spec.get("user"),
-                        "mode": spec.get("mode"),
-                        "root": spec.get("root"),
-                        "cwd": None,
-                        "connected": False,
-                    }
-                info["created"] = spec.get("created")
-                items.append(info)
+        # Read the snapshot instead of self.lock: a long-running exec must not
+        # make status/list calls time out.
+        with self.meta_lock:
+            items = [dict(entry) for entry in self.meta.values()]
         return _ok(sessions=items, count=len(items))
 
     def op_put(self, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -516,12 +532,30 @@ class Daemon:
         with self.lock:
             session = self._ensure(name)
             remote_abs = util.normalize_remote(remote_path, session.cwd, session.home)
+            if session.mode == 1:
+                raise RshError(
+                    "模式1 为只读模式，不能上传文件（put）",
+                    "POLICY_DENIED",
+                    "需要上传请让用户切换到模式2/3/4；模式1 只能读取和下载",
+                )
             if session.mode == 2:
+                if not util.is_within(remote_abs, session.root):
+                    raise RshError(
+                        "远端路径 %s 超出模式2 允许目录 %s" % (remote_abs, session.root),
+                        "POLICY_DENIED",
+                        "模式2 只能写入 %s 及其子目录" % session.root,
+                    )
                 resolved = session.resolve_paths([remote_abs])
+                if resolved is None:
+                    raise RshError(
+                        "远端没有可用的 readlink -f，无法校验目标路径",
+                        "PATH_CHECK_FAILED",
+                        "模式2 需要远端支持 readlink -f 才能安全写入",
+                    )
                 for path in resolved:
                     if not util.is_within(path, session.root):
                         raise RshError(
-                            "远端路径 %s 超出模式2 允许目录 %s" % (path, session.root),
+                            "远端路径 %s 解析后落在 %s 之外（符号链接逃逸）" % (path, session.root),
                             "POLICY_DENIED",
                         )
             if is_dir:
@@ -543,8 +577,8 @@ class Daemon:
         return _ok(session=name, **info)
 
     def op_status(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        with self.lock:
-            sessions = list(self.sessions.keys())
+        with self.meta_lock:
+            sessions = list(self.meta.keys())
         return _ok(
             version=__version__,
             pid=os.getpid(),
@@ -736,19 +770,11 @@ class Daemon:
     @staticmethod
     def _log(message: str) -> None:
         try:
+            util.rotate_log()
             with open(util.log_path(), "a", encoding="utf-8") as fh:
                 fh.write("[%s] %s\n" % (util.now_iso(), message))
         except OSError:
             pass
-
-
-def _rotate_log() -> None:
-    try:
-        path = util.log_path()
-        if os.path.exists(path) and os.path.getsize(path) > 2 * 1024 * 1024:
-            os.replace(path, path + ".1")
-    except OSError:
-        pass
 
 
 def main(argv: Optional[List[str]] = None) -> int:
