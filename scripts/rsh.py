@@ -6,7 +6,7 @@ The daemon must be launched by the user first (double-click 启动rsh.cmd or
 
 Usage examples:
     python rsh.py start                 # interactive user launcher
-    python rsh.py exec --session 172.16.153.225 "uname -a"
+    python rsh.py exec --session 192.168.1.50 "uname -a"
 """
 
 import os

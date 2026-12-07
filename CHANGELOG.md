@@ -1,0 +1,49 @@
+# Changelog
+
+本文件记录用户可见的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [1.3.1] - 2026-12-07
+
+安全与一致性修复版本。无新增功能，重点是堵住权限策略绕过、修掉会误导调用方的退出码和安装/升级问题。
+
+### Security
+
+- **模式 1 禁止 `put`**：此前只读模式仍可通过 SFTP 上传写任意文件（含 `~/.ssh/authorized_keys`），现在直接返回 `POLICY_DENIED`。
+- **模式 1 禁止环境变量赋值**：`GIT_PAGER=... git log`、`PATH=...`、裸 `FOO=bar` 均被拒绝，避免借 `PAGER`/`GIT_*` 执行命令。
+- **模式 1 git 子命令重写**：拒绝 `-c`/`--config-env`/`--exec-path`/`-p`/`--paginate`；`branch -D`、`tag v1` 等写操作被拦；`diff/show/log` 的 `--output`、`--ext-diff`、`--textconv` 等外部程序入口被拦；`config` 只允许读取，`remote` 只允许 `-v`。
+- **模式 1 重定向判定修正**：`2>&1`、`>/dev/null` 恢复放行；`> file` 仍拒绝。
+- **模式 2 解释器内联代码**：识别 `python3 -c'...'`、`python3 -c"..."`、`bash -lc`、`sh -ec`、`perl -we`、`ruby -e`、`node --eval=`、`php -r`、`pwsh -Command` 等组合/紧贴写法。
+- **模式 2 包装器解包**：`command cd /etc`、`builtin cd /etc`、`command rm -rf /etc/x`、`builtin eval '...'` 均被拦；`command -v` 放行。
+- **模式 2 git 写路径**：检查 `-C`/`--git-dir`/`--work-tree`/`--separate-git-dir`、`git config --global/--system`、`config -f`、`clone`/`init`/`archive -o`/`format-patch -o`/`bundle create`/`worktree add` 的目标路径。
+- **模式 2 删除工作根/家目录**：`rm -rf ~`、`rm -rf .`、`rm -rf /home/u`、`rm -f *`、`shred -u ~` 在无 `--force` 时拒绝；`rm -f *.log`、`rm -rf build` 不受影响。
+- **路径校验 fail-closed**：远端 `readlink -f` 不可用、命令失败、行数不匹配或返回非绝对路径时，模式 2 拒绝写入，不再静默跳过符号链接检查。
+- **sudo 密码喂入条件收紧**：只有命令段以 `sudo`/`su`/`doas` 开头时才向模式 4 的提示写密码；`ssh host 'sudo ...'`、`bash -c "sudo ..."` 不会再拿到本机保存的密码。
+- **危险命令补充**：`find ... -delete`、`shred`、`mkfifo`、`mknod` 纳入检查。
+
+### Fixed
+
+- **CLI 退出码**：`ok:false` 或远端非 0 退出码现在返回 1（此前恒为 0），脚本和智能体可以正确判断失败。
+- **CLI 多参数 exec**：多个位置参数会用 `shlex.join` 重新引用，`rsh exec printf '%s\n' 'a b'` 不再丢空格/引号。
+- **`rsh open` / `rsh mode`**：直接返回 `USER_LAUNCH_REQUIRED`，不再先连守护进程导致误报 `DAEMON_NOT_RUNNING`。
+- **GUI 孤儿守护进程**：连接过程中关窗会立即停掉刚建立的守护进程，不再在后台遗留 SSH 连接。
+- **日志轮转**：`daemon.log` 超过 2MB 自动轮转为 `daemon.log.1`（此前轮转函数从未被调用）。
+- **安装器升级**：安装/卸载前先结束正在运行的 rsh 守护进程；文件被占用时提示“先关闭启动器和 MCP 客户端”，不再抛裸 `OSError`；卸载不存在的安装给出友好提示。
+- **安装脚本**：Python 非 3.14 时明确提示会回退 PyPI；新增 `bin\rsh-gui.cmd` 入口。
+- **`启动rsh.cmd`**：改为纯 ASCII 批处理，优先走 GUI 入口，未安装时先安装再重试。
+
+### Changed
+
+- 表单校验从 `gui.py` 抽到 `agent_ssh/form.py`，测试不再依赖 tkinter。
+- `list`/`status` 改读内存快照，长命令执行期间状态查询不再被全局锁阻塞。
+- 测试不再硬编码真实设备 IP、用户名和密码；真机测试改用 `RSH_TEST_HOST` / `RSH_TEST_USER` / `RSH_TEST_PASS` / `RSH_TEST_SANDBOX`。
+- `tests/test_mcp.py` 重命名为 `tests/manual_mcp.py`，明确它是手动冒烟测试。
+- 离线单测从 25 项增至 42 项，新增策略绕过、模式守卫、上传拦截、非阻塞状态等回归覆盖。
+
+### Docs
+
+- 新增 `README.md`、`SECURITY.md`、`THIRD_PARTY_NOTICES.md`、`tests/README.md`、`requirements.txt`、CI 工作流。
+- `说明.md`、`AGENT_USAGE.md`、`AGENT_GUIDE.md`、`README.txt` 的版本号、测试计数、路径与安全边界说明同步到 1.3.1。
+
+## [1.3.0] - 2026-12-07
+
+- 初始导入：持久 SSH shell、四种权限模式、本地守护进程 + CLI + MCP + Tk 启动器、DPAPI 设备库、离线 wheels 安装器。

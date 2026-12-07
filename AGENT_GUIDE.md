@@ -19,7 +19,7 @@
   install.ps1        ← Windows 一键安装
   uninstall.ps1      ← 卸载/还原
   scripts/           ← 程序本体（rsh.py / launcher.py / rsh_mcp.py / agent_ssh/）
-  dist/wheels/       ← 离线 paramiko 依赖（Windows x64）
+  dist/wheels/       ← 离线 paramiko 依赖（Windows x64 / CPython 3.14；其他版本需联网）
   tests/             ← 自测脚本（可选）
 ```
 
@@ -91,7 +91,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Python "<pyth
 
 1. 复制 `scripts/` → `%USERPROFILE%\.rsh\app`；
 2. 建虚拟环境 `%USERPROFILE%\.rsh\venv`；
-3. 优先用 `dist\wheels` 离线装 paramiko，失败再走 PyPI；
+3. 优先用 `dist\wheels` 离线装 paramiko，失败再走 PyPI（wheels 只适配 CPython 3.14，其他版本会直接走 PyPI）；
 4. 生成 `%USERPROFILE%\.rsh\bin\rsh.cmd`、`rsh_mcp.cmd`、`启动rsh.cmd`、`rsh-start.cmd`；
 5. 把 `%USERPROFILE%\.rsh\bin` 追加到**用户 PATH**（只改 HKCU 的 Path，可还原）；
 6. 跑 `rsh doctor` 自检。重装/升级时脚本会自动停掉正在运行的守护进程。
@@ -162,7 +162,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Python "<pyth
 返回 JSON（默认）：
 
 ```json
-{"ok": true, "session": "172.16.153.225", "mode": 2, "exit_code": 0,
+{"ok": true, "session": "192.168.1.50", "mode": 2, "exit_code": 0,
  "output": "...", "cwd": "/home/pi/project", "duration_ms": 12,
  "truncated": 0, "timed_out": false, "root": "/home/pi"}
 ```

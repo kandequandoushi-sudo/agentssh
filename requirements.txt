@@ -1,0 +1,5 @@
+# rsh 运行时依赖。
+# paramiko 负责 SSH；其余（cryptography/bcrypt/PyNaCl/cffi/pycparser/invoke）
+# 由 pip 作为 paramiko 的依赖自动解析。
+# 离线安装时 install.ps1 优先使用 dist/wheels（仅 CPython 3.14 / Windows x64）。
+paramiko>=5.0,<6
