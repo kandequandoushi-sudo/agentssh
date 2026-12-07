@@ -2,6 +2,27 @@
 
 本文件记录用户可见的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.0] - 2026-12-07
+
+安装体验版本：改用 Inno Setup 生成标准 Windows 安装向导。
+
+### Added
+
+- 新增 `EULA.txt`（最终用户许可协议）。
+
+### Changed
+
+- 安装包改用 **Inno Setup** 构建（`packaging/inno/rsh.iss` + `packaging/build-inno.ps1`）。
+- 安装向导强制显示许可协议页，必须选择“我接受协议”才能继续。
+- 安装向导允许用户自选安装目录，默认 `%LOCALAPPDATA%\Programs\rsh`。
+- 安装/卸载自动维护用户 PATH；安装时把新目录放在 PATH 最前，避免被旧版 `%USERPROFILE%\.rsh\bin` 抢先。
+- 注册标准的“应用和功能”卸载项，卸载时删除快捷方式、PATH 条目和程序文件；`%USERPROFILE%\.rsh` 中的设备、日志默认保留。
+- 安装包内不再包含旧的自制 tkinter 安装器逻辑；运行时仍然完全离线，不下载任何依赖。
+
+### Fixed
+
+- 安装到自定义目录后，`rsh.cmd`、`rsh-gui.cmd`、`rsh_mcp.cmd` 会按实际安装路径生成，不再写死 `%USERPROFILE%\.rsh\bin`。
+
 ## [1.3.1] - 2026-12-07
 
 安全与一致性修复版本。无新增功能，重点是堵住权限策略绕过、修掉会误导调用方的退出码和安装/升级问题。

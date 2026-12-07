@@ -21,7 +21,8 @@
 param(
     [string]$Python = "C:\Users\Administrator\AppData\Local\Programs\Python\Python314\python.exe",
     [string]$Version = "",
-    [switch]$InstallerOnly
+    [switch]$InstallerOnly,
+    [switch]$ExeOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -94,6 +95,12 @@ $exe = Join-Path $build "pyi\rsh.exe"
 if (-not (Test-Path -LiteralPath $exe)) { throw "没有生成 rsh.exe" }
 Write-Host ("rsh.exe 大小：{0:N1} MB" -f ((Get-Item -LiteralPath $exe).Length / 1MB))
 
+if ($ExeOnly) {
+    Write-Host ""
+    Write-Host ("完成（仅 rsh.exe）：{0}" -f $exe) -ForegroundColor Green
+    return
+}
+
 # ---------------------------------------------------------------- 3. payload
 Step "组装 payload"
 if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Recurse -Force }
@@ -102,7 +109,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $payload "bin"), (Join-Path
 Copy-Item -LiteralPath $exe -Destination (Join-Path $payload "bin\rsh.exe")
 [System.IO.File]::WriteAllText((Join-Path $payload "version.txt"), $Version, (New-Object System.Text.UTF8Encoding($false)))
 
-foreach ($doc in @("README.md", "README.txt", "SECURITY.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "AGENT_USAGE.md", "AGENT_GUIDE.md", "说明.md")) {
+foreach ($doc in @("README.md", "README.txt", "SECURITY.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "EULA.txt", "AGENT_USAGE.md", "AGENT_GUIDE.md", "说明.md")) {
     $source = Join-Path $repo $doc
     if (Test-Path -LiteralPath $source) {
         Copy-Item -LiteralPath $source -Destination (Join-Path $payload "docs\$doc")

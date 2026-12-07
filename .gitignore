@@ -8,6 +8,7 @@ venv/
 # --- 构建产物（不要进仓库；用 Release 或本地构建）---
 packaging/build/
 packaging/dist/
+packaging/dist-inno/
 /rsh-setup-*.exe
 *.exe
 *.zip

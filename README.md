@@ -4,7 +4,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.3.1**（见 [`CHANGELOG.md`](CHANGELOG.md)）
+当前版本：**1.4.0**（见 [`CHANGELOG.md`](CHANGELOG.md)）
 
 ---
 
@@ -32,27 +32,38 @@
 
 ## 快速开始
 
-### 方式一：源码安装（推荐，仓库自带离线 wheels）
+### 方式一：图形安装包（推荐）
+
+`Releases\<版本>\rsh-setup-<版本>.exe` 是标准的 Inno Setup 安装向导：
+
+1. 阅读并**必须接受** [`EULA.txt`](EULA.txt) 才能继续；
+2. 选择安装目录，默认 `%LOCALAPPDATA%\Programs\rsh`，也可以装到其他有写权限的目录；
+3. 可选“创建桌面快捷方式”“加入用户 PATH”（建议保留）；
+4. 安装程序完全离线，不下载 Python 或任何依赖。
+
+程序装到所选目录，运行时数据仍然放在 `%USERPROFILE%\.rsh`（设备、日志、`known_hosts`）。升级时保留这些数据。
+
+仓库不包含 49MB 的 `rsh-setup-*.exe`（已被 `.gitignore` 排除）。需要时自行构建：
+
+```powershell
+pwsh -File packaging\build-inno.ps1
+# 输出：Releases\<版本>\rsh-setup-<版本>.exe + SHA256SUMS.txt
+```
+
+构建需要本机安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（`winget install JRSoftware.InnoSetup`）。
+
+### 方式二：源码安装（开发/无安装包时）
 
 ```powershell
 cd D:\path\to\agentssh-1.0.0
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-要求 Windows + Python 3.9+。`dist\wheels` 里的离线依赖只适配 **CPython 3.14**，其他版本安装时会回退到 PyPI（需要联网）。
-
-### 方式二：图形安装包
-
-仓库不包含 49MB 的 `rsh-setup-*.exe`（已被 `.gitignore` 排除）。需要时自行构建，产物会按版本归档：
-
-```powershell
-pwsh -File packaging\build.ps1
-# 输出：Releases\<版本>\rsh-setup-<版本>.exe + SHA256SUMS.txt
-```
+要求 Windows + Python 3.9+。`dist\wheels` 里的离线依赖只适配 **CPython 3.14**，其他版本安装时会回退到 PyPI（需要联网）。源码安装固定装到 `%USERPROFILE%\.rsh`。
 
 ### 使用
 
-1. 双击桌面「rsh 启动器」（或 `%USERPROFILE%\.rsh\bin\rsh-gui.cmd`）；
+1. 双击桌面「rsh 启动器」（或安装目录下的 `rsh-gui.cmd`）；
 2. 选择已保存设备，或输入 IP / 用户名 / 密码，选权限模式，点「连接」；
 3. 保持窗口打开，让智能体读 [`AGENT_USAGE.md`](AGENT_USAGE.md) 后直接用 `rsh exec`。
 
@@ -105,9 +116,9 @@ pwsh -File scripts\run_tests.ps1
 ## 版本管理
 
 - 语义化版本：`MAJOR.MINOR.PATCH`，版本号唯一来源是 `scripts/agent_ssh/__init__.py`；
-- 每个版本对应一个 annotated tag（如 `v1.3.1`）和 `CHANGELOG.md` 条目；
-- 构建产物（`packaging/build/`、`packaging/dist/`、`*.exe`、`*.zip`）不进 Git。
+- 每个版本对应一个 annotated tag（如 `v1.4.0`）和 `CHANGELOG.md` 条目；
+- 构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`、`*.exe`、`*.zip`）不进 Git。
 
 ## 许可证
 
-本仓库**尚未选择开源许可证**，默认保留所有权利。第三方组件的许可证与义务见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。在确定许可证之前，请勿假定可以自由分发或商用。
+本仓库的**源代码尚未选择开源许可证**，默认保留所有权利。安装包的最终用户许可条款见 [`EULA.txt`](EULA.txt)：安装时会要求用户阅读并接受，未接受不能继续。第三方组件的许可证与义务见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。在确定源代码许可证之前，请勿假定可以自由分发或商用源码。
