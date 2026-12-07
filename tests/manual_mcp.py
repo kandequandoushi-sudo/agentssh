@@ -1,7 +1,9 @@
-﻿"""Smoke test for the MCP stdio server (v1.1.0 user-launched model).
+﻿"""Smoke test for the MCP stdio server (manual; needs a real SSH device).
 
 Hosts a managed daemon in-process (mode 1), then drives the MCP subprocess.
 ``ssh_open`` must return a USER_LAUNCH_REQUIRED guidance (agents cannot open).
+
+Required environment: RSH_TEST_HOST, RSH_TEST_USER, RSH_TEST_PASS.
 """
 
 import json
@@ -15,24 +17,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 SERVER = os.path.join(ROOT, "scripts", "rsh_mcp.py")
 
-from agent_ssh import client, util  # noqa: E402
+from agent_ssh import client  # noqa: E402
 from agent_ssh.daemon import Daemon  # noqa: E402
 
-HOST = "172.16.153.225"
-USER = "zhuhaoyu-pi"
+HOST = os.environ.get("RSH_TEST_HOST", "").strip()
+USER = os.environ.get("RSH_TEST_USER", "").strip()
+PASS = os.environ.get("RSH_TEST_PASS", "")
 
-
-def _password():
-    pw = os.environ.get("RSH_TEST_PASS")
-    if pw:
-        return pw
-    data = util.read_json(util.vault_path(), {}) or {}
-    for entry in (data.get("entries") or {}).values():
-        if entry.get("host") == HOST and entry.get("user") == USER:
-            secret = util.unseal_secret(entry.get("secret"))
-            if secret:
-                return secret
-    raise SystemExit("缺少测试密码：请设置环境变量 RSH_TEST_PASS")
+if not (HOST and USER and PASS):
+    raise SystemExit("请设置 RSH_TEST_HOST、RSH_TEST_USER、RSH_TEST_PASS 后再运行")
 
 
 def send(proc, message):
@@ -49,7 +42,7 @@ def read(proc):
 
 def main():
     d = Daemon()
-    d._open({"host": HOST, "user": USER, "password": _password(), "mode": 1, "port": 22})
+    d._open({"host": HOST, "user": USER, "password": PASS, "mode": 1, "port": 22})
     t = threading.Thread(target=d.serve, daemon=True)
     t.start()
     for _ in range(80):

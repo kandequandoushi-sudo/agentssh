@@ -1,4 +1,6 @@
-﻿"""End-to-end test for agentssh v1.1.0 (user-launched daemon model).
+﻿"""End-to-end test for agentssh/rsh 1.3.1 (user-launched daemon model).
+
+Manual test: needs a real SSH device and is therefore NOT run by CI.
 
 The daemon is hosted in-process (a background thread) and its single session is
 created via ``Daemon._open`` — exactly what the interactive launcher does.  RPC
@@ -10,7 +12,11 @@ Covers all four modes, persistence, SFTP, timeout, truncation, in-memory reconne
 and (temporarily) disables passwordless sudo to verify the mode-3 unlock flow.
 The sudoers change is restored in a finally block.
 
-Password: set env RSH_TEST_PASS, else it is read from the legacy vault.json.
+Required environment (no credentials are committed):
+    RSH_TEST_HOST      device IP / hostname
+    RSH_TEST_USER      SSH user
+    RSH_TEST_PASS      SSH password
+    RSH_TEST_SANDBOX   absolute directory the test may modify
 """
 
 import json
@@ -27,25 +33,18 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from agent_ssh import client, util  # noqa: E402
 from agent_ssh.daemon import Daemon  # noqa: E402
 
-HOST = "172.16.153.225"
-USER = "zhuhaoyu-pi"
-SANDBOX = "/home/zhuhaoyu-pi/rsh_sandbox"
+HOST = os.environ.get("RSH_TEST_HOST", "").strip()
+USER = os.environ.get("RSH_TEST_USER", "").strip()
+SANDBOX = os.environ.get("RSH_TEST_SANDBOX", "").strip()
+PASS = os.environ.get("RSH_TEST_PASS", "")
 
-
-def _password():
-    pw = os.environ.get("RSH_TEST_PASS")
-    if pw:
-        return pw
-    data = util.read_json(util.vault_path(), {}) or {}
-    for entry in (data.get("entries") or {}).values():
-        if entry.get("host") == HOST and entry.get("user") == USER:
-            secret = util.unseal_secret(entry.get("secret"))
-            if secret:
-                return secret
-    raise SystemExit("缺少测试密码：请设置环境变量 RSH_TEST_PASS")
-
-
-PASS = _password()
+if not (HOST and USER and PASS and SANDBOX):
+    raise SystemExit(
+        "缺少测试配置。请设置：RSH_TEST_HOST、RSH_TEST_USER、RSH_TEST_PASS、"
+        "RSH_TEST_SANDBOX（一个可写的绝对目录，例如 /home/pi/rsh_sandbox）"
+    )
+if not SANDBOX.startswith("/"):
+    raise SystemExit("RSH_TEST_SANDBOX 必须是远端绝对路径")
 
 results = []
 failures = 0
@@ -210,7 +209,7 @@ def main():
 
         # ---- mode 1: read only -----------------------------------------------
         launch(1)
-        expect_ok("mode1 ls", exec_on("ls -la /home/zhuhaoyu-pi | head -3"))
+        expect_ok("mode1 ls", exec_on("ls -la . | head -3"))
         expect_ok("mode1 cat", exec_on("cat /etc/os-release | head -2"))
         expect_denied("mode1 deny rm", exec_on("rm -rf /tmp/rsh_nope"))
         expect_denied("mode1 deny redirect", exec_on("echo x > /tmp/rsh_nope"))
