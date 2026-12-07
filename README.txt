@@ -1,0 +1,29 @@
+本机已经装好 rsh 了 —— 给新智能体只发 AGENT_USAGE.md，不要重装。
+
+★ 使用方式（v1.3.0）：每一次都要用户亲自拉起。
+  1) 双击桌面「rsh 启动器」（或 %USERPROFILE%\.rsh\bin\启动rsh.cmd）。
+     打开的是图形窗口：左边是已保存设备，右边填 IP / 用户名 / 密码，下面选权限模式（1-4）。
+     - 双击左边某台设备 = 直接连（密码已加密保存时不用再输）。
+     - 第一次用：填 IP、登录用户名、密码，勾“记住这台设备”，然后点「连接」。
+  2) 保持窗口打开，智能体就能用 rsh exec 执行命令、拿结果。
+     窗口底部「智能体活动」会实时打印智能体的每一条命令（时间/退出码/耗时/命令原文），
+     同样的记录也写进 %USERPROFILE%\.rsh\daemon.log。
+  3) 点「断开并停止」临时断开；关闭窗口 = 立即断开 SSH 并停止服务。
+     没勾“保存密码”时，密码只在窗口内存里，不写盘。
+     勾了保存，则只把 DPAPI 加密的密文写进 devices.json（换 Windows 账号解不开）。
+  想用回控制台向导：rsh start --console（或 bin\rsh-start.cmd）。
+  查看/删除记住的设备：rsh devices  /  rsh devices --delete 1  /  rsh devices --forget-all
+
+- 已在用的电脑：把 AGENT_USAGE.md 发给智能体，对它说：
+  “rsh 已装好，先读 AGENT_USAGE.md，按里面的命令直接用，不要重新安装。”
+
+- 全新电脑（第一次）：直接双击 rsh-setup-1.3.0.exe，图形安装（一个 exe 装完）。
+  装完 = %USERPROFILE%\.rsh\bin\rsh.exe + 桌面/开始菜单快捷方式 + PATH。
+  卸载也用同一个 exe（可选保留 devices.json 和日志）。
+  想自己重新打包：pwsh -File packaging\build.ps1（详细说明见 packaging\README-build.md）。
+
+- 同一台电脑、同一个 Windows 用户：装一次就够，所有智能体共用。
+  换电脑或换 Windows 用户才需要再装。
+
+卸载/还原（如果装过）：
+  powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1

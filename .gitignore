@@ -1,0 +1,29 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# --- 构建产物（不要进仓库；用 Release 或本地构建）---
+packaging/build/
+packaging/dist/
+/rsh-setup-*.exe
+*.exe
+*.zip
+
+# --- 测试 / 静态检查缓存 ---
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- 本机运行时状态（RSH_HOME 指到仓库时才会出现）---
+.rsh/
+daemon.json
+devices.json
+daemon.log*
+
+# --- 编辑器 / 系统 ---
+.DS_Store
+Thumbs.db
+desktop.ini

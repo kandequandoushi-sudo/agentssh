@@ -1,0 +1,142 @@
+<#
+.SYNOPSIS
+    构建 rsh 单文件安装包（rsh-setup-<版本>.exe）。
+
+.DESCRIPTION
+    1) 在 packaging\build\venv 中准备构建环境（pyinstaller + paramiko）
+    2) 用 PyInstaller 打出独立的 bin\rsh.exe（含 GUI / CLI / MCP）
+    3) 组装 payload（bin\ + docs\ + version.txt）并压成 payload.zip
+    4) 把 payload 内嵌进 tkinter 安装器，产出单个 exe
+
+.PARAMETER Python
+    构建用的 Python，必须带完整 tkinter（含 tcl/tk 数据目录，否则 GUI 会被丢弃）。
+    默认用本机 Python 3.14 安装版。
+
+.PARAMETER Version
+    覆盖版本号，默认读取 scripts\agent_ssh\__init__.py。
+
+.EXAMPLE
+    pwsh -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1
+#>
+param(
+    [string]$Python = "C:\Users\Administrator\AppData\Local\Programs\Python\Python314\python.exe",
+    [string]$Version = "",
+    [switch]$InstallerOnly
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+$here = $PSScriptRoot
+$repo = Split-Path -Parent $here
+$build = Join-Path $here "build"
+$venv = Join-Path $build "venv"
+$vpy = Join-Path $venv "Scripts\python.exe"
+$dist = Join-Path $here "dist"
+
+function Step([string]$text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
+
+if (-not (Test-Path -LiteralPath $Python)) {
+    throw "找不到构建用 Python：$Python"
+}
+
+# ---------------------------------------------------------------- 0. 版本号
+if (-not $Version) {
+    $init = Get-Content -LiteralPath (Join-Path $repo "scripts\agent_ssh\__init__.py") -Raw
+    if ($init -match '__version__\s*=\s*"([0-9.]+)"') { $Version = $Matches[1] }
+    else { throw "无法从 __init__.py 读取版本号" }
+}
+Write-Host "构建版本 v$Version"
+
+New-Item -ItemType Directory -Force -Path $build, $dist | Out-Null
+
+$payload = Join-Path $build "payload"
+if ($InstallerOnly) {
+    Step "复用已有 payload（跳过 rsh.exe 重新打包）"
+    if (-not (Test-Path -LiteralPath (Join-Path $payload "payload.zip"))) {
+        throw "没有可复用的 payload.zip，去掉 -InstallerOnly 重新构建"
+    }
+}
+
+# ---------------------------------------------------------------- 1. 构建环境
+if (-not $InstallerOnly) {
+if (-not (Test-Path -LiteralPath $vpy)) {
+    Step "创建构建虚拟环境"
+    & $Python -m venv $venv
+    if ($LASTEXITCODE -ne 0) { throw "venv 创建失败" }
+}
+
+Step "安装构建依赖（pyinstaller / paramiko）"
+& $vpy -m pip install --disable-pip-version-check --quiet --upgrade pip
+& $vpy -m pip install --disable-pip-version-check --quiet pyinstaller paramiko
+if ($LASTEXITCODE -ne 0) { throw "依赖安装失败" }
+
+# ---------------------------------------------------------------- 2. rsh.exe
+Step "打包 rsh.exe（onedir 单文件，含 GUI/CLI/MCP）"
+$pyiArgs = @(
+    "-m", "PyInstaller",
+    "--noconfirm", "--clean", "--onefile", "--console",
+    "--name", "rsh",
+    "--paths", (Join-Path $repo "scripts"),
+    "--collect-submodules", "agent_ssh",
+    "--collect-submodules", "paramiko",
+    "--hidden-import", "cryptography",
+    "--hidden-import", "tkinter",
+    "--distpath", (Join-Path $build "pyi"),
+    "--workpath", (Join-Path $build "work\rsh"),
+    "--specpath", (Join-Path $build "spec"),
+    (Join-Path $repo "scripts\rsh_app.py")
+)
+& $vpy @pyiArgs
+if ($LASTEXITCODE -ne 0) { throw "rsh.exe 打包失败" }
+
+$exe = Join-Path $build "pyi\rsh.exe"
+if (-not (Test-Path -LiteralPath $exe)) { throw "没有生成 rsh.exe" }
+Write-Host ("rsh.exe 大小：{0:N1} MB" -f ((Get-Item -LiteralPath $exe).Length / 1MB))
+
+# ---------------------------------------------------------------- 3. payload
+Step "组装 payload"
+if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Recurse -Force }
+New-Item -ItemType Directory -Force -Path (Join-Path $payload "bin"), (Join-Path $payload "docs") | Out-Null
+
+Copy-Item -LiteralPath $exe -Destination (Join-Path $payload "bin\rsh.exe")
+[System.IO.File]::WriteAllText((Join-Path $payload "version.txt"), $Version, (New-Object System.Text.UTF8Encoding($false)))
+
+foreach ($doc in @("README.txt", "AGENT_USAGE.md", "AGENT_GUIDE.md", "说明.md")) {
+    $source = Join-Path $repo $doc
+    if (Test-Path -LiteralPath $source) {
+        Copy-Item -LiteralPath $source -Destination (Join-Path $payload "docs\$doc")
+    }
+}
+
+Step "压缩 payload.zip"
+$zip = Join-Path $build "payload.zip"
+if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+Compress-Archive -Path (Join-Path $payload "*") -DestinationPath $zip -CompressionLevel Optimal
+Copy-Item -LiteralPath $zip -Destination (Join-Path $payload "payload.zip")
+Write-Host ("payload.zip 大小：{0:N1} MB" -f ((Get-Item -LiteralPath $zip).Length / 1MB))
+}
+
+# ---------------------------------------------------------------- 4. 安装器
+Step "打包安装器 rsh-setup-$Version.exe"
+$setupArgs = @(
+    "-m", "PyInstaller",
+    "--noconfirm", "--clean", "--onefile", "--windowed",
+    "--name", "rsh-setup-$Version",
+    "--add-data", "$payload;payload",
+    "--hidden-import", "tkinter",
+    "--distpath", $dist,
+    "--workpath", (Join-Path $build "work\setup"),
+    "--specpath", (Join-Path $build "spec"),
+    (Join-Path $here "installer.py")
+)
+& $vpy @setupArgs
+if ($LASTEXITCODE -ne 0) { throw "安装器打包失败" }
+
+$setup = Join-Path $dist "rsh-setup-$Version.exe"
+if (-not (Test-Path -LiteralPath $setup)) { throw "没有生成安装器 exe" }
+Copy-Item -LiteralPath $setup -Destination (Join-Path $repo (Split-Path -Leaf $setup)) -Force
+
+Write-Host ""
+Write-Host ("完成：{0}（{1:N1} MB）" -f $setup, ((Get-Item -LiteralPath $setup).Length / 1MB)) -ForegroundColor Green
+Write-Host ("副本：{0}" -f (Join-Path $repo (Split-Path -Leaf $setup))) -ForegroundColor Green

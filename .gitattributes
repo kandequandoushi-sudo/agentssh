@@ -1,0 +1,20 @@
+* text=auto
+
+# 源码与文档统一 LF
+*.py text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Windows 脚本统一 CRLF（cmd.exe / PowerShell 5.1 更稳）
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# 二进制
+*.whl binary
+*.exe binary
+*.png binary
+*.ico binary
