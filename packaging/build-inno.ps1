@@ -3,7 +3,9 @@
 # Usage: pwsh -File packaging\build-inno.ps1
 param(
     [string]$Python = "C:\Users\Administrator\AppData\Local\Programs\Python\Python314\python.exe",
-    [string]$Iscc = ""
+    [string]$Iscc = "",
+    [switch]$Sign,
+    [string]$Thumbprint = $env:RSH_SIGN_THUMBPRINT
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,6 +39,12 @@ if ($LASTEXITCODE -ne 0 -or $actual -notmatch [regex]::Escape($version)) {
 }
 Write-Host "rsh.exe 版本校验通过：$actual"
 
+if ($Sign) {
+    Step "签名 rsh.exe"
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here "sign.ps1") -Path $exe -Thumbprint $Thumbprint
+    if ($LASTEXITCODE -ne 0) { throw "rsh.exe 签名失败" }
+}
+
 # ---- 2. locate ISCC --------------------------------------------------------
 if (-not $Iscc) {
     $candidates = @(
@@ -64,6 +72,12 @@ if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败" }
 
 $setup = Join-Path $outDir "rsh-setup-$version.exe"
 if (-not (Test-Path -LiteralPath $setup)) { throw "没有生成安装包：$setup" }
+
+if ($Sign) {
+    Step "签名安装包"
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here "sign.ps1") -Path $setup -Thumbprint $Thumbprint
+    if ($LASTEXITCODE -ne 0) { throw "安装包签名失败" }
+}
 
 # ---- 4. 按版本归档 ---------------------------------------------------------
 Step "归档到 Releases\$version"

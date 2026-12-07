@@ -2,6 +2,22 @@
 
 本文件记录用户可见的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.1] - 2026-12-07
+
+许可证与发布版本：项目正式改为 GPL-3.0-or-later。
+
+### Changed
+
+- 新增 `LICENSE`（GNU GPL v3 官方全文），项目按 **GPL-3.0-or-later** 发布。
+- 安装向导的协议页从旧的专有 `EULA.txt` 改为 `LICENSE`；用户仍须阅读并接受才能继续，但协议内容不再限制商用、分发或反向工程。
+- 新增 `SOURCE.txt`，提供对应源码仓库与 `v1.4.1` 标签地址，满足 GPLv3 的源码提供要求。
+- README、SECURITY、THIRD_PARTY_NOTICES、说明.md 的许可证说明同步为 GPLv3。
+- 安装包文档目录改为携带 `LICENSE` 与 `SOURCE.txt`。
+
+### Removed
+
+- 删除与 GPL 冲突的专有 `EULA.txt`（1.4.0 及更早版本的 EULA 不再适用于 1.4.1）。
+
 ## [1.4.0] - 2026-12-07
 
 安装体验版本：改用 Inno Setup 生成标准 Windows 安装向导。

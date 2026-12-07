@@ -3,7 +3,7 @@
 ; Requires Inno Setup 6 (ISCC.exe).
 
 #ifndef Version
-  #define Version "1.4.0"
+  #define Version "1.4.1"
 #endif
 
 [Setup]
@@ -12,11 +12,12 @@ AppName=rsh
 AppVersion={#Version}
 AppVerName=rsh {#Version}
 AppPublisher=rsh Project
+AppCopyright=Copyright (C) 2026 agentssh contributors
 DefaultDirName={localappdata}\Programs\rsh
 DefaultGroupName=rsh
 DisableDirPage=no
 DisableProgramGroupPage=yes
-LicenseFile=..\..\EULA.txt
+LicenseFile=..\..\LICENSE
 OutputDir=..\dist-inno
 OutputBaseFilename=rsh-setup-{#Version}
 Compression=lzma2/ultra64
@@ -44,7 +45,8 @@ Source: "..\build\pyi\rsh.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "path-add.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "path-remove.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "stop-old-daemon.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
-Source: "..\..\EULA.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\SOURCE.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\..\README.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\..\SECURITY.md"; DestDir: "{app}\docs"; Flags: ignoreversion

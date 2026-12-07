@@ -18,7 +18,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1
 
 脚本会：
 
-1. 读取 `scripts\agent_ssh\__init__.py` 的版本号（语义化版本，如 `1.4.0`）；
+1. 读取 `scripts\agent_ssh\__init__.py` 的版本号（语义化版本，如 `1.4.1`）；
 2. 调用 `packaging\build.ps1 -ExeOnly`，用 PyInstaller 打出独立的 `packaging\build\pyi\rsh.exe`（含 GUI/CLI/MCP 与 paramiko）；
 3. 校验 `rsh.exe --version` 与版本号一致；
 4. 调用 Inno Setup 编译 `packaging\inno\rsh.iss`；
@@ -28,7 +28,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1
 
 ## 安装向导行为
 
-- `LicenseFile=EULA.txt`：必须选择“我接受协议”才能继续；
+- `LicenseFile=LICENSE`：必须选择“我接受协议”才能继续（GPL-3.0-or-later）；
 - `DefaultDirName={localappdata}\Programs\rsh`，`DisableDirPage=no`：用户可自选安装目录；
 - `PrivilegesRequired=lowest`：按当前用户安装，不弹 UAC；请选择当前用户有写权限的目录；
 - 可选任务：桌面快捷方式、加入用户 PATH（`path-add.ps1` 会把新目录放到 PATH 最前）；
@@ -46,11 +46,24 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1
 pwsh -File .\packaging\build.ps1 -InstallerOnly
 ```
 
+## 代码签名（可选）
+
+需要 Windows SDK 的 `signtool.exe`，以及一张装进当前用户证书库的代码签名证书（USB Token / 云 HSM 均可）。
+
+```powershell
+$env:RSH_SIGN_THUMBPRINT = "证书指纹（去掉空格）"
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1 -Sign
+```
+
+`-Sign` 会先签 `packaging\build\pyi\rsh.exe`，再签最终安装包；每次都带 SHA256 时间戳（`http://timestamp.digicert.com`）。证书不在默认位置时，也可以直接调用 `packaging\sign.ps1 -Path <文件> -Thumbprint <指纹>`。没有配 `-Sign` 时构建流程完全不变。
+
+注意：签名只证明“这个文件由证书持有人发布”，不等于 SmartScreen 立刻放行；新证书需要积累下载信誉。安装包内的卸载器默认不签名，如需签名要在 Inno 的 `[Setup]` 里额外配置 `SignTool` + `SignedUninstaller=yes`。
+
 ## 注意
 
 - 构建用 Python **必须带完整 tkinter**（有 `tcl\` 目录）。默认用
   `C:\Users\Administrator\AppData\Local\Programs\Python\Python314\python.exe`；
   用精简运行时会丢失 GUI。
 - `rsh.exe` 用 console 子系统：GUI 启动时自己隐藏控制台，`rsh mcp` 的 stdio 才能正常工作。
-- 安装包未做代码签名，Windows SmartScreen 可能提示“未知发布者”。
+- 安装包默认不签名，Windows SmartScreen 可能提示“未知发布者”；需要签名时用上面的 `-Sign`。
 - Inno Setup 6.7 官方安装包没有简体中文语言文件，向导按钮是英文；协议正文、任务说明是中文。

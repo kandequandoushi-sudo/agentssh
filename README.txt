@@ -1,6 +1,6 @@
 本机已经装好 rsh 了 —— 给新智能体只发 AGENT_USAGE.md，不要重装。
 
-★ 使用方式（v1.4.0）：每一次都要用户亲自拉起。
+★ 使用方式（v1.4.1）：每一次都要用户亲自拉起。
   1) 双击桌面「rsh 启动器」（或 %USERPROFILE%\.rsh\bin\启动rsh.cmd）。
      打开的是图形窗口：左边是已保存设备，右边填 IP / 用户名 / 密码，下面选权限模式（1-4）。
      - 双击左边某台设备 = 直接连（密码已加密保存时不用再输）。
@@ -18,8 +18,8 @@
   “rsh 已装好，先读 AGENT_USAGE.md，按里面的命令直接用，不要重新安装。”
 
 - 全新电脑（第一次）：安装包不在 Git 仓库里（46MB+，`.gitignore` 已排除）。
-  先运行 `packaging\build-inno.ps1`，产物在 `Releases\1.4.0\rsh-setup-1.4.0.exe`，再双击安装。
-  向导会要求同意 EULA，并允许自选安装目录；装完是所选目录下的 rsh.exe + 快捷方式 + PATH。
+  先运行 `packaging\build-inno.ps1`，产物在 `Releases\1.4.1\rsh-setup-1.4.1.exe`，再双击安装。
+  向导会要求同意 GPLv3 许可证，并允许自选安装目录；装完是所选目录下的 rsh.exe + 快捷方式 + PATH。
   也可以直接用源码安装：`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`。
   卸载用同一个安装包或“应用和功能”里的 rsh（可选保留 devices.json 和日志）。
   重新打包：pwsh -File packaging\build-inno.ps1（需要 Inno Setup 6）。

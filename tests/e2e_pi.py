@@ -1,4 +1,4 @@
-﻿"""End-to-end test for agentssh/rsh 1.4.0 (user-launched daemon model).
+﻿"""End-to-end test for agentssh/rsh 1.4.1 (user-launched daemon model).
 
 Manual test: needs a real SSH device and is therefore NOT run by CI.
 

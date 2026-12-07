@@ -109,7 +109,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $payload "bin"), (Join-Path
 Copy-Item -LiteralPath $exe -Destination (Join-Path $payload "bin\rsh.exe")
 [System.IO.File]::WriteAllText((Join-Path $payload "version.txt"), $Version, (New-Object System.Text.UTF8Encoding($false)))
 
-foreach ($doc in @("README.md", "README.txt", "SECURITY.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "EULA.txt", "AGENT_USAGE.md", "AGENT_GUIDE.md", "说明.md")) {
+foreach ($doc in @("README.md", "README.txt", "SECURITY.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "LICENSE", "SOURCE.txt", "AGENT_USAGE.md", "AGENT_GUIDE.md", "说明.md")) {
     $source = Join-Path $repo $doc
     if (Test-Path -LiteralPath $source) {
         Copy-Item -LiteralPath $source -Destination (Join-Path $payload "docs\$doc")

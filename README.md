@@ -4,7 +4,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.4.0**（见 [`CHANGELOG.md`](CHANGELOG.md)）
+当前版本：**1.4.1**（见 [`CHANGELOG.md`](CHANGELOG.md)）
 
 ---
 
@@ -36,7 +36,7 @@
 
 `Releases\<版本>\rsh-setup-<版本>.exe` 是标准的 Inno Setup 安装向导：
 
-1. 阅读并**必须接受** [`EULA.txt`](EULA.txt) 才能继续；
+1. 阅读并**必须接受** [`LICENSE`](LICENSE)（GPL-3.0-or-later）才能继续；
 2. 选择安装目录，默认 `%LOCALAPPDATA%\Programs\rsh`，也可以装到其他有写权限的目录；
 3. 可选“创建桌面快捷方式”“加入用户 PATH”（建议保留）；
 4. 安装程序完全离线，不下载 Python 或任何依赖。
@@ -116,9 +116,16 @@ pwsh -File scripts\run_tests.ps1
 ## 版本管理
 
 - 语义化版本：`MAJOR.MINOR.PATCH`，版本号唯一来源是 `scripts/agent_ssh/__init__.py`；
-- 每个版本对应一个 annotated tag（如 `v1.4.0`）和 `CHANGELOG.md` 条目；
+- 每个版本对应一个 annotated tag（如 `v1.4.1`）和 `CHANGELOG.md` 条目；
 - 构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`、`*.exe`、`*.zip`）不进 Git。
 
 ## 许可证
 
-本仓库的**源代码尚未选择开源许可证**，默认保留所有权利。安装包的最终用户许可条款见 [`EULA.txt`](EULA.txt)：安装时会要求用户阅读并接受，未接受不能继续。第三方组件的许可证与义务见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。在确定源代码许可证之前，请勿假定可以自由分发或商用源码。
+本项目按 **GNU General Public License v3.0 or later（GPL-3.0-or-later）** 发布，完整条款见 [`LICENSE`](LICENSE)。
+
+- 你可以自由使用、修改、分发，包括商用；
+- 分发修改版或二进制时，必须同样以 GPLv3 提供源码并保留版权声明；
+- 安装包内附 [`SOURCE.txt`](SOURCE.txt)，指向对应源码仓库与版本标签；
+- 第三方组件仍遵循各自许可证，见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+Copyright (c) 2026 agentssh contributors.
