@@ -1,6 +1,6 @@
 # 打包说明（单文件安装包）
 
-产物：`rsh-setup-<版本>.exe`，一个 exe 完成安装 / 升级 / 卸载，装完不需要 Python。
+产物：`Releases\<版本>\rsh-setup-<版本>.exe`（附 `SHA256SUMS.txt`），一个 exe 完成安装 / 升级 / 卸载，装完不需要 Python。
 
 ## 一键构建
 
@@ -15,7 +15,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1
 2. 用 PyInstaller 打 `bin\rsh.exe`（onefile、console；GUI/CLI/MCP 同一个 exe）
 3. 组装 payload：`bin\rsh.exe` + `docs\*.md` + `version.txt` → `payload.zip`
 4. 把 payload 内嵌进 Tk 安装器，产出 `packaging\dist\rsh-setup-<版本>.exe`
-5. 在仓库根目录再放一份同名 exe，方便直接拿走
+5. 按版本归档到 `Releases\<版本>\`：复制 exe 并生成 `SHA256SUMS.txt`（安装包本体被 `.gitignore` 排除，校验和入库）
 
 只改了 `packaging\installer.py`（安装界面/逻辑）时可以跳过重打 rsh.exe：
 

@@ -135,8 +135,15 @@ if ($LASTEXITCODE -ne 0) { throw "安装器打包失败" }
 
 $setup = Join-Path $dist "rsh-setup-$Version.exe"
 if (-not (Test-Path -LiteralPath $setup)) { throw "没有生成安装器 exe" }
-Copy-Item -LiteralPath $setup -Destination (Join-Path $repo (Split-Path -Leaf $setup)) -Force
+
+# 按发布版本归档：Releases\<版本>\rsh-setup-<版本>.exe + SHA256SUMS.txt
+$releaseDir = Join-Path $repo "Releases\$Version"
+New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+$releaseExe = Join-Path $releaseDir (Split-Path -Leaf $setup)
+Copy-Item -LiteralPath $setup -Destination $releaseExe -Force
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $releaseExe).Hash.ToLower()
+"$hash  $(Split-Path -Leaf $setup)" | Set-Content -LiteralPath (Join-Path $releaseDir "SHA256SUMS.txt") -Encoding ascii
 
 Write-Host ""
-Write-Host ("完成：{0}（{1:N1} MB）" -f $setup, ((Get-Item -LiteralPath $setup).Length / 1MB)) -ForegroundColor Green
-Write-Host ("副本：{0}" -f (Join-Path $repo (Split-Path -Leaf $setup))) -ForegroundColor Green
+Write-Host ("完成：{0}（{1:N1} MB）" -f $releaseExe, ((Get-Item -LiteralPath $releaseExe).Length / 1MB)) -ForegroundColor Green
+Write-Host ("构建输出：{0}" -f $setup) -ForegroundColor Green

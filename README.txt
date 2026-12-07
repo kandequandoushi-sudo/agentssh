@@ -18,7 +18,7 @@
   “rsh 已装好，先读 AGENT_USAGE.md，按里面的命令直接用，不要重新安装。”
 
 - 全新电脑（第一次）：安装包不在 Git 仓库里（49MB，`.gitignore` 已排除）。
-  先运行 `packaging\build.ps1` 生成 `rsh-setup-1.3.1.exe`，再双击图形安装。
+  先运行 `packaging\build.ps1`，产物在 `Releases\1.3.1\rsh-setup-1.3.1.exe`，再双击图形安装。
   也可以直接用源码安装：`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`。
   装完 = %USERPROFILE%\.rsh\bin\rsh.exe + 桌面/开始菜单快捷方式 + PATH。
   卸载也用同一个 exe（可选保留 devices.json 和日志）。

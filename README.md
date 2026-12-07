@@ -43,10 +43,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 ### 方式二：图形安装包
 
-仓库不包含 49MB 的 `rsh-setup-*.exe`（已被 `.gitignore` 排除）。需要时自行构建：
+仓库不包含 49MB 的 `rsh-setup-*.exe`（已被 `.gitignore` 排除）。需要时自行构建，产物会按版本归档：
 
 ```powershell
 pwsh -File packaging\build.ps1
+# 输出：Releases\<版本>\rsh-setup-<版本>.exe + SHA256SUMS.txt
 ```
 
 ### 使用
