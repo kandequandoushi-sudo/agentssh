@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 
 from . import __version__, client, devices, util
 from .daemon import Daemon
+from .form import parse_form
 from .ssh_session import SessionError
 
 # -- palette -----------------------------------------------------------------
@@ -41,39 +42,11 @@ MONO = "Consolas"
 
 MODE_SHORT = {1: "1 只读", 2: "2 工作目录", 3: "3 受控", 4: "4 完全"}
 MODE_DESC = {
-    1: "只读：只能查看（ls / cat / grep / ps / df …），不能修改文件、不能 sudo。适合“帮我看看这台机器”。",
+    1: "只读：只能查看（ls / cat / grep / ps / df …），不能修改文件、不能上传、不能 sudo。适合“帮我看看这台机器”。",
     2: "工作目录：命令随便跑，但写操作只能落在你指定的目录里，不能 cd 出去、不能 sudo。适合改某个项目。",
     3: "受控：所有命令都能跑，唯独 sudo 需要你在自己的终端执行 rsh unlock 手动输密码。日常运维推荐。",
-    4: "完全：所有命令都能跑，sudo 密码由程序自动输入。只建议用在测试机 / 虚拟机。",
+    4: "完全：所有命令都能跑，sudo 密码由程序自动输入（只对以 sudo 开头的命令）。只建议用在测试机 / 虚拟机。",
 }
-
-
-def parse_form(values: Dict[str, Any]) -> Dict[str, Any]:
-    """Validate the form and build the spec passed to ``Daemon._open``."""
-    host = (values.get("host") or "").strip()
-    user = (values.get("user") or "").strip()
-    if not host:
-        raise ValueError("请填写设备 IP / 主机名")
-    if not user:
-        raise ValueError("请填写登录用户名")
-    port_text = str(values.get("port") or "22").strip()
-    try:
-        port = int(port_text)
-    except ValueError:
-        raise ValueError("端口必须是数字")
-    if not 1 <= port <= 65535:
-        raise ValueError("端口超出范围（1-65535）")
-    mode = int(values.get("mode") or 0)
-    if mode not in (1, 2, 3, 4):
-        raise ValueError("请选择权限模式 1-4")
-    password = values.get("password") or ""
-    if not password:
-        raise ValueError("请填写密码")
-    root = (values.get("root") or "").strip() or None
-    if mode != 2:
-        root = None
-    return {"host": host, "port": port, "user": user,
-            "password": password, "mode": mode, "root": root}
 
 
 # -- small widgets -----------------------------------------------------------
@@ -111,6 +84,7 @@ class LauncherApp:
         self.daemon: Optional[Daemon] = None
         self.worker: Optional[threading.Thread] = None
         self.connected = False
+        self.closing = False
         self.pending_spec: Optional[Dict[str, Any]] = None
         self.pending_remember = False
         self.pending_save_password = True
@@ -450,6 +424,7 @@ class LauncherApp:
     def audit(self, line: str) -> None:
         self.queue.put(("log", line))
         try:
+            util.rotate_log()
             with open(util.log_path(), "a", encoding="utf-8") as fh:
                 fh.write(line.replace("\n           ", " | ") + "\n")
         except OSError:
@@ -508,12 +483,17 @@ class LauncherApp:
     def _connect_worker(self, spec: Dict[str, Any]) -> None:
         daemon = Daemon()
         daemon.on_event = self.audit
+        # Publish the handle before the (slow) SSH connect so closing the window
+        # mid-connect still stops the daemon instead of orphaning it.
+        self.daemon = daemon
         try:
             info = daemon._open(spec)
         except Exception as exc:  # RshError / SessionError / paramiko errors
+            self.daemon = None
             self.queue.put(("error", exc))
             return
-        self.daemon = daemon
+        if self.closing:
+            daemon.stop_event.set()
         self.queue.put(("opened", info))
         try:
             daemon.serve()
@@ -532,11 +512,11 @@ class LauncherApp:
             self.daemon.stop_event.set()
 
     def on_close(self) -> None:
-        if self.connected or self.worker is not None:
-            if self.daemon is not None:
-                self.daemon.stop_event.set()
-                if self.worker is not None:
-                    self.worker.join(timeout=5)
+        self.closing = True
+        if self.daemon is not None:
+            self.daemon.stop_event.set()
+        if self.worker is not None:
+            self.worker.join(timeout=5)
         self.root.destroy()
 
     # -- event pump --------------------------------------------------------

@@ -10,6 +10,7 @@ import argparse
 import getpass
 import json
 import os
+import shlex
 import sys
 from typing import Any, Dict, List, Optional
 
@@ -27,7 +28,12 @@ def _emit(payload: Dict[str, Any], human: bool = False, human_renderer=None) -> 
         human_renderer(payload)
     else:
         sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    return 0 if payload.get("ok") is not False else 0
+    if payload.get("ok") is False:
+        return 1
+    exit_code = payload.get("exit_code")
+    if isinstance(exit_code, int) and exit_code != 0:
+        return 1
+    return 0
 
 
 def _emit_error(exc: RshError, human: bool = False) -> int:
@@ -155,24 +161,12 @@ def cmd_devices(args) -> int:
 
 
 def cmd_open(args) -> int:
-    # Sessions are created only by the user's launcher now.  Keep the command
-    # so old habits get a clear USER_LAUNCH_REQUIRED / DAEMON_NOT_RUNNING hint.
-    password = _read_password(args)
-    payload: Dict[str, Any] = {
-        "host": args.host,
-        "user": args.user,
-        "mode": args.mode,
-        "port": args.port,
-        "session": args.session,
-        "root": args.root,
-        "identity": args.identity,
-    }
-    if password:
-        payload["password"] = password
-    if args.sudo_password:
-        payload["sudo_password"] = args.sudo_password
-    response = call("open", payload=payload, timeout=120)
-    return _emit(response, args.human, _print_session_human)
+    # Sessions are created only by the user's launcher now.
+    raise RshError(
+        "会话只能由用户在启动器中创建，智能体不能自行 open",
+        "USER_LAUNCH_REQUIRED",
+        LAUNCH_HINT,
+    )
 
 
 def _read_text_source(path: str) -> str:
@@ -193,19 +187,27 @@ def _read_stdin_source() -> str:
 
 
 def cmd_exec(args) -> int:
-    command = " ".join(args.command or []).strip()
-    if command.startswith("-- "):
-        command = command[3:]
     if args.command_file and args.stdin_source:
         raise RshError("--file 与 --stdin 只能用一个", "BAD_REQUEST")
+    parts = list(args.command or [])
     if args.command_file:
-        if command:
+        if parts:
             raise RshError("使用 --file 时不要再在命令行传命令", "BAD_REQUEST")
         command = _read_text_source(args.command_file)
     elif args.stdin_source:
-        if command:
+        if parts:
             raise RshError("使用 --stdin 时不要再在命令行传命令", "BAD_REQUEST")
         command = _read_stdin_source()
+    else:
+        if not parts:
+            raise RshError("command 不能为空（或 --file/--stdin 内容为空）", "BAD_REQUEST")
+        # One argument is treated as a complete shell line (quote it as a whole
+        # to keep pipes/redirects).  Multiple arguments are re-quoted so each
+        # argv element survives the remote shell unchanged.
+        command = parts[0] if len(parts) == 1 else shlex.join(parts)
+        command = command.strip()
+        if command.startswith("-- "):
+            command = command[3:]
     if not command.strip():
         raise RshError("command 不能为空（或 --file/--stdin 内容为空）", "BAD_REQUEST")
     payload: Dict[str, Any] = {
@@ -230,8 +232,11 @@ def cmd_unlock(args) -> int:
 
 
 def cmd_mode(args) -> int:
-    response = call("set_mode", payload={"session": args.session, "mode": args.mode, "root": args.root}, timeout=120)
-    return _emit(response, args.human, _print_session_human)
+    raise RshError(
+        "权限模式由用户在启动器中选择，智能体不能自行切换",
+        "USER_LAUNCH_REQUIRED",
+        "如需更换模式，请用户关闭启动器窗口，重新双击「启动rsh.cmd」并选择新模式。",
+    )
 
 
 def cmd_list(args) -> int:

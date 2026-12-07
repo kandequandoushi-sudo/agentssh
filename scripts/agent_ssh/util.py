@@ -64,6 +64,16 @@ def log_path() -> str:
     return app_path("daemon.log")
 
 
+def rotate_log(limit: int = 2 * 1024 * 1024) -> None:
+    """Keep daemon.log from growing without bound (best effort, 1 backup)."""
+    try:
+        path = log_path()
+        if os.path.exists(path) and os.path.getsize(path) > limit:
+            os.replace(path, path + ".1")
+    except OSError:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # JSON + atomic writes
 # ---------------------------------------------------------------------------

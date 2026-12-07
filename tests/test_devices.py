@@ -13,7 +13,11 @@ os.environ["RSH_HOME"] = _TMP
 
 from agent_ssh import devices, util  # noqa: E402
 from agent_ssh.daemon import Daemon  # noqa: E402
-from agent_ssh.gui import parse_form  # noqa: E402
+from agent_ssh.form import parse_form  # noqa: E402
+
+TEST_PASSWORD = "test-only-password-7f3a"
+TEST_HOST = "test-device.invalid"
+TEST_USER = "tester"
 
 
 class DevicesTest(unittest.TestCase):
@@ -25,23 +29,23 @@ class DevicesTest(unittest.TestCase):
 
     def test_upsert_and_secret_roundtrip(self):
         entry = {
-            "name": "树莓派",
-            "host": "172.16.153.225",
+            "name": "测试设备",
+            "host": TEST_HOST,
             "port": 22,
-            "user": "zhuhaoyu-pi",
+            "user": TEST_USER,
             "mode": 4,
             "root": None,
-            "secret": util.seal_secret("SKRQTgrdbz72958"),
+            "secret": util.seal_secret(TEST_PASSWORD),
         }
         devices.upsert(entry)
         entries = devices.load()
         self.assertEqual(len(entries), 1)
-        self.assertEqual(devices.password_of(entries[0]), "SKRQTgrdbz72958")
-        self.assertIn("zhuhaoyu-pi@172.16.153.225", devices.describe(entries[0]))
+        self.assertEqual(devices.password_of(entries[0]), TEST_PASSWORD)
+        self.assertIn("%s@%s" % (TEST_USER, TEST_HOST), devices.describe(entries[0]))
         # the plaintext password must not appear in the file
         with open(devices.devices_path(), "r", encoding="utf-8") as fh:
             raw = fh.read()
-        self.assertNotIn("SKRQTgrdbz72958", raw)
+        self.assertNotIn(TEST_PASSWORD, raw)
 
     def test_upsert_replaces_same_device(self):
         for mode in (1, 2, 4):
