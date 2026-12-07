@@ -2,6 +2,8 @@
 
 > 让 AI 智能体安全地操作你的远程 Linux 机器：**持久 shell、四种权限模式、全程人工可见**。
 
+仓库：<https://github.com/kandequandoushi-sudo/agentssh>
+
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
 当前版本：**1.4.1**（见 [`CHANGELOG.md`](CHANGELOG.md)）
@@ -43,7 +45,7 @@
 
 程序装到所选目录，运行时数据仍然放在 `%USERPROFILE%\.rsh`（设备、日志、`known_hosts`）。升级时保留这些数据。
 
-仓库不包含 49MB 的 `rsh-setup-*.exe`（已被 `.gitignore` 排除）。需要时自行构建：
+仓库不包含 `rsh-setup-*.exe`（已被 `.gitignore` 排除）。需要时自行构建：
 
 ```powershell
 pwsh -File packaging\build-inno.ps1
