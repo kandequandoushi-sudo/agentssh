@@ -73,6 +73,9 @@ $parts = $PythonVer.Split(".")
 if ([int]$parts[0] -lt 3 -or ([int]$parts[0] -eq 3 -and [int]$parts[1] -lt 9)) {
     Fail "需要 Python 3.9+，当前是 $PythonVer"
 }
+if ($PythonVer -ne "3.14") {
+    Write-Step "提示：dist\wheels 的离线包只适配 CPython 3.14；当前 $PythonVer 若离线安装失败会自动改用 PyPI"
+}
 
 # --- copy application --------------------------------------------------------
 # --- stop a running daemon before replacing the app (Windows locks its cwd) ---
@@ -116,11 +119,11 @@ if ($LASTEXITCODE -eq 0) { $paramikoOk = $true }
 if (-not $paramikoOk) {
     if (Test-Path $Wheels) {
         Write-Step "从离线 wheels 安装 paramiko（$Wheels）"
-        & $VenvPy -m pip install --disable-pip-version-check --no-index --find-links $Wheels paramiko
+        & $VenvPy -m pip install --disable-pip-version-check --no-index --find-links $Wheels "paramiko>=5.0,<6"
     }
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $Wheels)) {
         Write-Step "改为从 PyPI 安装 paramiko"
-        & $VenvPy -m pip install --disable-pip-version-check paramiko
+        & $VenvPy -m pip install --disable-pip-version-check "paramiko>=5.0,<6"
     }
     if ($LASTEXITCODE -ne 0) { Fail "paramiko 安装失败，请检查网络或 dist\wheels" }
 }
@@ -156,6 +159,7 @@ if not exist "%RSH_PY%" set "RSH_PY=python"
 start "" "%RSH_PYW%" "%USERPROFILE%\.rsh\app\gui.py"
 "@
 Set-Content -Path (Join-Path $BinDir "启动rsh.cmd") -Value $guiCmd -Encoding ASCII
+Set-Content -Path (Join-Path $BinDir "rsh-gui.cmd") -Value $guiCmd -Encoding ASCII
 
 $startCmd = @"
 @echo off

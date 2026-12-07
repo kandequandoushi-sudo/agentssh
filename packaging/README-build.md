@@ -5,7 +5,7 @@
 ## 一键构建
 
 ```powershell
-cd D:\Users\Administrator\Desktop\05_SSH远程执行工具\agentssh-1.0.0
+cd D:\path\to\agentssh-1.0.0
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1
 ```
 

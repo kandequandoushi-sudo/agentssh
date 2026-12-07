@@ -26,6 +26,7 @@ HOME = os.path.join(os.path.expanduser("~"), ".rsh")
 BIN = os.path.join(HOME, "bin")
 CMD_FILES = {
     "rsh.cmd": '@echo off\r\n"%~dp0rsh.exe" %*\r\n',
+    "rsh-gui.cmd": '@echo off\r\nstart "" "%~dp0rsh.exe" gui\r\n',
     "启动rsh.cmd": '@echo off\r\nstart "" "%~dp0rsh.exe" gui\r\n',
     "rsh-start.cmd": '@echo off\r\n"%~dp0rsh.exe" start --console\r\n',
     "rsh_mcp.cmd": '@echo off\r\n"%~dp0rsh.exe" mcp\r\n',
@@ -377,16 +378,47 @@ class Installer(tk.Tk):
         self.refresh()
 
     # -- install -----------------------------------------------------------
+    def stop_running(self) -> None:
+        """Stop the GUI/console host before replacing rsh.exe (Windows locks it)."""
+        state = os.path.join(HOME, "daemon.json")
+        try:
+            with open(state, "r", encoding="utf-8") as fh:
+                pid = int(json.load(fh).get("pid") or 0)
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            return
+        if pid <= 0:
+            return
+        self.append("停止正在运行的 rsh（PID %s）…" % pid)
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/F"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        import time
+
+        time.sleep(0.5)
+
     def install(self) -> None:
         self.append("—— 开始安装 %s v%s ——" % (APP_TITLE, self.payload_version))
+        self.stop_running()
         os.makedirs(BIN, exist_ok=True)
         archive = os.path.join(payload_root(), "payload.zip")
         if not os.path.exists(archive):
             raise RuntimeError("安装包损坏：缺少 payload.zip")
         self.append("解压运行文件到 %s …" % HOME)
         os.makedirs(HOME, exist_ok=True)
-        with zipfile.ZipFile(archive) as zf:
-            zf.extractall(HOME)
+        try:
+            with zipfile.ZipFile(archive) as zf:
+                zf.extractall(HOME)
+        except OSError as exc:
+            raise RuntimeError(
+                "写入 %s 失败：%s\n请先关闭 rsh 启动器和所有使用 rsh 的 MCP 客户端，再重新安装。"
+                % (HOME, exc)
+            )
         exe = os.path.join(BIN, "rsh.exe")
         if not os.path.exists(exe):
             raise RuntimeError("解压后没有找到 rsh.exe")
@@ -448,6 +480,7 @@ class Installer(tk.Tk):
                                            "（是否保留设备/日志由上面的选项决定）"):
             return
         self.append("—— 开始卸载 ——")
+        self.stop_running()
         link = os.path.join(desktop_dir(), "rsh 启动器.lnk")
         for path in (link, os.path.join(start_menu_dir(), "rsh 远程 SSH")):
             if os.path.isdir(path):
@@ -464,17 +497,20 @@ class Installer(tk.Tk):
         self.append("已从用户 PATH 移除安装目录")
 
         keep = self._opts["keep"]
-        for name in os.listdir(HOME):
-            path = os.path.join(HOME, name)
-            if keep and name in DATA_FILES:
-                continue
-            if os.path.isdir(path):
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                try:
-                    os.remove(path)
-                except OSError as exc:
-                    self.append("无法删除 %s：%s" % (path, exc))
+        if os.path.isdir(HOME):
+            for name in os.listdir(HOME):
+                path = os.path.join(HOME, name)
+                if keep and name in DATA_FILES:
+                    continue
+                if os.path.isdir(path):
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    try:
+                        os.remove(path)
+                    except OSError as exc:
+                        self.append("无法删除 %s：%s" % (path, exc))
+        else:
+            self.append("没有找到安装目录 %s（可能尚未安装）" % HOME)
         if keep:
             self.append("已保留：%s" % "、".join(DATA_FILES))
         try:
