@@ -92,12 +92,18 @@ def _handle_existing_instance() -> bool:
     if client.daemon_running():
         state = util.read_json(util.state_path(), {}) or {}
         pid = state.get("pid")
-        if pid:
+        # Hard-kill only the pid that still answers the token-authenticated
+        # ping with the same pid; a stale pid could belong to another program.
+        live = client._ping(state, timeout=1.0) if state else None
+        if live and pid and live.get("pid") == pid:
             try:
                 os.kill(int(pid), 9)
             except OSError:
                 pass
-        time.sleep(0.3)
+            time.sleep(0.3)
+    if client.daemon_running():
+        print("旧实例未能在请求后停止；请手动关闭旧的 rsh 启动器窗口后重试。")
+        return False
     print("旧实例已停止。")
     return True
 
@@ -188,12 +194,25 @@ def _remember(entry: Optional[Dict[str, Any]], spec: Dict[str, Any]) -> None:
         "user": spec["user"],
         "mode": spec["mode"],
         "root": spec.get("root"),
-        "secret": util.seal_secret(spec["password"]),
     }
+    sealed = None
+    has_password = bool(spec.get("password"))
+    if has_password:
+        try:
+            sealed = util.seal_secret(spec["password"])
+        except OSError as exc:
+            print("警告：%s" % exc)
+    if sealed is not None:
+        payload["secret"] = sealed
+    elif entry and entry.get("secret"):
+        # DPAPI failed: keep the previously stored ciphertext instead of
+        # wiping it with a plain-text fallback.
+        payload["secret"] = entry.get("secret")
     if entry:
         payload["name"] = entry.get("name")
         devices.upsert(payload)
-        print("已更新已保存设备：%s" % devices.describe(payload))
+        print("已更新已保存设备：%s%s" % (devices.describe(payload),
+                                     "" if sealed is not None or not has_password else "（密码未保存）"))
         return
     answer = _prompt("把这台设备保存下来，下次直接选序号？(y/N)", default="N", required=False)
     if answer.lower() not in ("y", "yes"):
@@ -203,7 +222,8 @@ def _remember(entry: Optional[Dict[str, Any]], spec: Dict[str, Any]) -> None:
     if name:
         payload["name"] = name
     devices.upsert(payload)
-    print("已保存：%s（密码已用 Windows 凭据保护加密）" % devices.describe(payload))
+    print("已保存：%s%s" % (devices.describe(payload),
+                       "（密码已用 Windows 凭据保护加密）" if sealed is not None else "（未保存密码）"))
 
 
 # -- live audit -------------------------------------------------------------

@@ -12,10 +12,11 @@ import json
 import os
 import shlex
 import sys
+import time
 from typing import Any, Dict, List, Optional
 
 from . import __version__, util
-from .client import LAUNCH_HINT, RshError, call, daemon_running, shutdown_daemon
+from .client import LAUNCH_HINT, RshError, _ping, call, daemon_running, shutdown_daemon
 
 
 # ---------------------------------------------------------------------------
@@ -306,17 +307,39 @@ def cmd_daemon(args) -> int:
             args.human,
         )
     if args.action == "stop":
-        try:
-            shutdown_daemon()
-        except RshError:
-            pass
+        def still_running() -> bool:
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
+                if not daemon_running():
+                    return False
+                time.sleep(0.15)
+            return daemon_running()
+
         state = util.read_json(util.state_path(), {}) or {}
-        pid = state.get("pid")
-        if pid:
+        if daemon_running():
             try:
-                os.kill(int(pid), 9)
-            except OSError:
+                shutdown_daemon()
+            except RshError:
                 pass
+            if still_running():
+                # Graceful shutdown failed.  Only force-kill a pid that still
+                # answers our token-authenticated ping with the same pid, so a
+                # stale/recycled pid in daemon.json can never kill an unrelated
+                # process.
+                live = _ping(state, timeout=1.0) if state else None
+                pid = state.get("pid")
+                if live and pid and live.get("pid") == pid:
+                    try:
+                        os.kill(int(pid), 9)
+                    except OSError:
+                        pass
+                    deadline = time.time() + 2.0
+                    while time.time() < deadline and daemon_running():
+                        time.sleep(0.1)
+        if daemon_running():
+            return _emit({"ok": False, "stopped": False,
+                          "error": "守护进程未响应优雅停止，且无法确认 pid 身份，未强行结束"},
+                         args.human, lambda p: print("未能停止 daemon（未强行结束身份不明的进程）"))
         try:
             os.unlink(util.state_path())
         except OSError:

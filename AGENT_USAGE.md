@@ -1,20 +1,20 @@
 # 给智能体的使用说明（rsh 已安装，直接用）
 
 > **本机已经装好 rsh，不要再安装、不要改 `%USERPROFILE%\.rsh` 里的任何文件。**
-> **重要变化（v1.4.1）：守护进程必须由用户亲自拉起。** 用户双击「启动rsh.cmd」（或在自己终端运行 `rsh start`），
+> **守护进程必须由用户亲自拉起。** 用户双击桌面「rsh 启动器」（或在自己终端运行 `rsh start`），
 > 在窗口里选择已保存设备或输入设备 IP/密码并选择权限模式后，你才能用 `rsh exec` 等命令。
 > **你不能自己启动守护进程、不能自己 `open` 会话、不能自己切换模式。** 密码由用户输入，默认只存在启动器窗口内存里；
-> 用户若选择「保存设备」，只有 DPAPI 加密后的密文写进 `devices.json`，你也不要尝试解密或复制它。
+> 用户若选择「记住这台设备」并勾选“保存密码”，只有 DPAPI 加密后的密文写进 `devices.json`，你也不要尝试解密或复制它。
 > **用户在启动器窗口里能看到你的每一条命令**（时间/退出码/耗时/命令原文，并同步写进 `daemon.log`）。
 > **模式1 是只读：`put` 上传会被拒绝**；需要上传请让用户切换到模式2/3/4。
-> **安装位置（1.4.0 起）**：标准安装包默认装在 `%LOCALAPPDATA%\Programs\rsh`，安装时已加入用户 PATH。下面示例里的 `%USERPROFILE%\.rsh\bin\rsh.cmd` 是**源码安装**路径；用标准安装包时请直接写 `rsh`，或换成实际安装目录下的 `rsh.cmd`。
+> **安装位置**：标准安装包默认装在 `%LOCALAPPDATA%\Programs\rsh`，安装时已加入用户 PATH（可选）。当前进程 PATH 没刷新时，完整路径用 `& "$env:LOCALAPPDATA\Programs\rsh\rsh.cmd"`；源码安装的完整路径是 `& "$env:USERPROFILE%\.rsh\bin\rsh.cmd"`。
 
 ---
 
 ## 0. 先确认能用的就绪检查
 
 ```powershell
-& "$env:USERPROFILE\.rsh\bin\rsh.cmd" doctor --human
+rsh doctor --human
 ```
 
 看到 `python / paramiko / app_home` 都是 OK 就说明装好了。
@@ -26,11 +26,10 @@
 ## 1. 入口命令
 
 ```powershell
-& "$env:USERPROFILE\.rsh\bin\rsh.cmd" <子命令> ...
+rsh <子命令> ...
 ```
 
-- 推荐一直用这个**完整路径**：当前进程的 PATH 可能没刷新，直接写 `rsh` 可能找不到。
-- 新开的终端里也可以直接用 `rsh ...`。
+- 优先用 `rsh ...`；如果当前进程的 PATH 还没刷新导致找不到，用上面的完整路径（标准安装 `%LOCALAPPDATA%\Programs\rsh\rsh.cmd`，源码安装 `%USERPROFILE%\.rsh\bin\rsh.cmd`）。
 - 所有命令默认输出 JSON：`ok`、`exit_code`、`output`、`cwd`、`error{code,message,hint}`。
 - 判断成功：`ok == true` 且 `exit_code == 0`。
 
@@ -39,18 +38,18 @@
 ## 2. 先看有没有现成会话
 
 ```powershell
-& "$env:USERPROFILE\.rsh\bin\rsh.cmd" list
+rsh list
 ```
 
 - 返回 `ok:true` 且有你需要的设备 → 直接跳到第 3 节执行。
 - 返回 `error.code = DAEMON_NOT_RUNNING` → **用户还没拉起启动器**。停下来，请用户：
 
-  > 请双击「启动rsh.cmd」（在项目目录或 `%USERPROFILE%\.rsh\bin` 里），
-  > 在窗口中选择已保存的设备（直接输序号），或新建连接输入设备 IP、用户名、密码，
-  > 并选择权限模式（1 只读 / 2 工作目录 / 3 受控 / 4 完全）。
+  > 请双击桌面「rsh 启动器」（或安装目录下的「启动rsh.cmd」），
+  > 在窗口右侧填设备 IP、用户名、密码并选权限模式（默认 3 受控；1 只读 / 2 工作目录 / 3 受控 / 4 完全），点「连接」；
+  > 如果左侧已有保存的设备，点选它即可（密码已加密保存时留空沿用）。
   > 保持那个窗口打开，我再继续。
 
-  用户也可以在自己的终端运行 `rsh start`。**不要替用户输入密码、不要自己起进程。**
+  用户也可以在自己的终端运行 `rsh start`（控制台向导用 `rsh start --console`）。**不要替用户输入密码、不要自己起进程。**
   用户问起有哪些设备时，可以告诉他运行 `rsh devices` 查看清单（不会显示密码）。
 - 返回 `USER_LAUNCH_REQUIRED`（比如你试了 `open`/`mode`）→ 同样请用户在启动器里操作。
 - 用完**不要随便 close**；close 之后会话就没了，要再用得请用户重新拉起启动器。
@@ -60,7 +59,7 @@
 ## 3. 执行命令
 
 ```powershell
-& "$env:USERPROFILE\.rsh\bin\rsh.cmd" exec "<命令>"
+rsh exec "<命令>"
 ```
 
 只有一个会话时 `--session` 可省略；需要时加 `--session <名字>`。
@@ -68,7 +67,7 @@
 例：
 
 ```powershell
-& "$env:USERPROFILE\.rsh\bin\rsh.cmd" exec "uname -a; whoami; pwd; uptime"
+rsh exec "uname -a; whoami; pwd; uptime"
 ```
 
 - **持久会话**：`cd /tmp`、`export FOO=1` 会保留到下一次 `exec`（只要启动器窗口还开着）。
@@ -81,9 +80,9 @@
 **文件传输（SFTP，走同一条连接）：**
 
 ```powershell
-& "$env:USERPROFILE\.rsh\bin\rsh.cmd" put .\deploy.sh /home/pi/deploy.sh
-& "$env:USERPROFILE\.rsh\bin\rsh.cmd" get /home/pi/app.log .\app.log
-& "$env:USERPROFILE\.rsh\bin\rsh.cmd" put .\dist /home/pi/dist --recursive
+rsh put .\deploy.sh /home/pi/deploy.sh
+rsh get /home/pi/app.log .\app.log
+rsh put .\dist /home/pi/dist --recursive
 ```
 
 ---
@@ -95,7 +94,7 @@
 | **1 只读** | 只能查看：`ls/cat/head/tail/grep/find/ps/df/systemctl status/journalctl` 等；不能写、不能 sudo | `POLICY_DENIED` |
 | **2 工作目录** | 命令随便跑，但写操作必须在用户指定的工作目录内；不能 `cd` 出去；不能 sudo/apt/pip | `POLICY_DENIED` |
 | **3 受控** | 全部能干；需要 sudo 时**用户手动 unlock** | `SUDO_PASSWORD_REQUIRED` |
-| **4 完全** | 全部能干；sudo 密码由守护进程自动输入 | — |
+| **4 完全** | 全部能干；仅当命令包含 sudo 段时自动输入 sudo 密码（每条命令最多一次） | — |
 
 **模式在用户拉起启动器时就定好了，你不能改。** 需要更高/更低权限时，请用户关闭启动器窗口、重新双击并选择新模式；不要自己 `rsh mode`（会被拒）。
 
@@ -112,7 +111,7 @@
 
 用户确认后重试同一条命令。**不要自己猜密码、不要把密码塞进命令。**
 
-**模式 2 的路径规则：** 写文件/删除/移动/重定向只能落在工作目录内；`cd /etc`、`cd ..` 出目录、`echo x > /tmp/y` 都会被拒。需要超出就请用户重新拉起并选模式 3/4。
+**模式 2 的路径规则：** 写文件/删除/移动/重定向只能落在工作目录内；`cd /etc`、`cd ..`、`cd -- /etc`、`cd -P /etc` 出目录、`echo x > /tmp/y` 都会被拒；`cd` 只能带一个普通目录参数，后续命令按切换后的目录判定。不要在命令里让解释器从 stdin/heredoc/管道读代码（`python3 <<EOF`、`python3 -`、`bash -s`、`echo ... | python3`），把脚本写到工作目录内再执行；`awk` 必须用 `-f script.awk`。需要超出就请用户重新拉起并选模式 3/4。
 
 ---
 
@@ -120,7 +119,7 @@
 
 | code | 你该做什么 |
 |---|---|
-| `DAEMON_NOT_RUNNING` | 用户没拉起启动器（或窗口已关）。请用户双击「启动rsh.cmd」输入 IP/密码/模式后再试 |
+| `DAEMON_NOT_RUNNING` | 用户没拉起启动器（或窗口已关）。请用户双击桌面「rsh 启动器」输入 IP/密码/模式后再试 |
 | `USER_LAUNCH_REQUIRED` | 你试了 `open`/`mode`/`daemon start` 等用户专属操作。改请用户在启动器里做 |
 | `POLICY_DENIED` | 当前模式不允许；把 message/hint 转述给用户，需要更高权限请用户重新拉起选模式 |
 | `SUDO_PASSWORD_REQUIRED` | 让用户在自己终端 `rsh unlock --ask-pass`，然后重试 |
@@ -169,6 +168,6 @@
 
 ## 附：什么时候才需要重新安装
 
-- 换了一台 Windows 电脑 → 拷整个文件夹过去，让智能体按 `AGENT_GUIDE.md` 装一次。
+- 换了一台 Windows 电脑 → 双击 `rsh-setup-<版本>.exe` 安装包（或让智能体按 `AGENT_GUIDE.md` 装一次）。
 - 同一台电脑换了另一个 Windows 用户 → 该用户没有 `~/.rsh`，也需要装一次。
 - 同一台电脑、同一个 Windows 用户 → **装一次就够**，不需要再装。

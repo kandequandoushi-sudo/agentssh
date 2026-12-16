@@ -2,6 +2,28 @@
 
 本文件记录用户可见的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.2] - 2026-12-16
+
+安全加固版本：修复审查发现的模式1/2 策略绕过、sudo 提示误判与密码喂入范围、GUI 不安全默认值，以及升级/卸载不停旧进程的问题。
+
+### Security
+
+- **模式1 收紧**：`hostnamectl` 仅允许查看类子命令（`status/show/info`）；`timedatectl` 仅允许查看类子命令；`date` 禁止 `-s/--set` 及任何时间操作数；`git reflog` 禁止 `expire/delete/drop`。
+- **模式2 `cd` 加固**：只接受可选前导 `--` 加至多一个普通目录参数，拒绝 `-P/-L/-e/-` 等选项；`cd sub && ...` 后续命令按切换后的 cwd 判定。
+- **模式2 解释器与外部程序拦截**：拒绝解释器从 stdin/heredoc/管道读程序（`python3 <<EOF`、`python3 -`、`bash -s`、`echo ... | python3`）；`awk/gawk/mawk/nawk` 必须用 `-f/--file`；`tar` 拒绝 `--use-compress-program`/`--to-command`/`--info-script`/`-I`/`-F`。
+- **模式2 输出路径补全**：`curl`（含 `-D/-c/--output-dir/--trace` 等）、`wget`（含 `-P/-o/-a`）、`unzip -d<dir>`、`install -d/-t`、`gzip/gunzip/bzip2/xz/zstd`、`sort -o`、`sed` 的 `w/W` 写文件、`make -C`、`cmake -S/-B`、`cp -t`、`git -C<path>` 均按 `--root` 校验；`git -c/--config-env/--exec-path` 在模式2 禁止。
+- **SFTP 上传防符号链接**：模式2 递归上传逐级 `lstat`，拒绝穿过已有符号链接目录或覆盖符号链接文件；`enter_root` 改用 `cd -P -- ... && pwd -P`，工作根是符号链接时不再整体误拒。
+- **sudo 提示识别**：`SUDO_PROMPT` 改为只匹配真正结尾的提示（`[ \t]*\Z`），`Password:\r\n` 或 `Password:\n` 不再误判；提示需稳定约 0.15 秒才输入密码；模式4 每条命令最多喂一次密码，只回应带用户名的 sudo 提示，无用户名的 `Password:` 仅对 `su`/`passwd` 命令生效；第二条提示不再当密码错误处理。
+- **会话与协议**：单请求超过 16MB 返回 `REQUEST_TOO_LARGE` 而不是无响应；MCP 无 `id` 的消息与所有 `notifications/*` 不再返回错误；`initialize` 只协商返回受支持的协议版本；`max_output` 上限 4MB。
+- **GUI 默认值与密码复用**：默认模式改为 3（受控）；「记住设备」「保存密码」默认不勾选；修改 host/端口/用户名后不再复用旧设备已存密码；Windows DPAPI 加密失败时不再静默降级为 Base64 保存（直接不保存并警告）。
+- **终端可见性**：`rsh.exe gui` 仅在当前进程独占控制台时隐藏它，从已有终端启动不会隐藏用户终端。
+- **升级/卸载停旧进程**：安装向导在 `PrepareToInstall`（复制文件前）和卸载删文件前运行 `stop-old-daemon.ps1`；脚本只在进程可确认是 `rsh.exe` 或 python 运行的 `agent_ssh`/`rsh_app` 时才结束它；`rsh daemon stop` 和启动器替换旧实例前先优雅关闭，强杀前用带 token 的 ping 确认 pid 身份。
+
+### Changed
+
+- 版本统一到 1.4.2；`说明.md`、`AGENT_GUIDE.md`、`AGENT_USAGE.md`、`README.md`、`README.txt`、`SECURITY.md`、`packaging/README-build.md` 的安装路径、版本号、大小与权限说明（`icacls`/0600、签名参数 `-Sign`、模式4 行为）同步更新。
+- 回归测试新增策略绕过、sudo 提示正则、MCP 通知、DPAPI 失败不降级等覆盖。
+
 ## [1.4.1] - 2026-12-07
 
 许可证与发布版本：项目正式改为 GPL-3.0-or-later。

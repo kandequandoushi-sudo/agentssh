@@ -6,7 +6,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.4.1**（见 [`CHANGELOG.md`](CHANGELOG.md)）
+当前版本：**1.4.2**（见 [`CHANGELOG.md`](CHANGELOG.md)）
 
 ---
 
@@ -26,9 +26,9 @@
 | 模式 | 能力 | 典型场景 |
 |---|---|---|
 | 1 只读 | 只允许白名单查看命令；禁止写文件、`put` 上传、环境变量赋值、`sudo`、命令替换 | 先看，不改 |
-| 2 工作目录 | 写操作必须落在 `--root` 内；`readlink -f` 防符号链接逃逸；禁止 `sudo`/`apt`/`ssh`/解释器内联代码 | 只改一个项目目录 |
+| 2 工作目录 | 写操作必须落在 `--root` 内；`readlink -f` 与上传 `lstat` 防符号链接逃逸；`cd` 只接受普通目录并跟踪切换；禁止 `sudo`/`apt`/`ssh`/解释器内联代码与 stdin 脚本 | 只改一个项目目录 |
 | 3 受控 | 什么都能干，但 sudo 需用户在自己终端 `rsh unlock --ask-pass` 手动输密码 | 日常运维 |
-| 4 完全 | 什么都能干；仅当命令段以 sudo 开头时自动喂密码 | 一次性测试机 |
+| 4 完全 | 什么都能干；仅当命令包含 sudo 段时自动喂密码，每条命令最多一次 | 一次性测试机 |
 
 模式 2 的 `--root` 默认是远端 HOME。**HOME 里有 `~/.ssh`、`~/.bashrc`**，想真正“只改项目”，请把工作目录填成项目子目录。
 
@@ -91,7 +91,7 @@ rsh doctor --human
 
 - CLI 和 MCP 服务器只依赖标准库；只有守护进程需要 `paramiko`。
 - 守护进程拒绝 `open`/`set_mode`，会话只能由用户在启动器里创建。
-- 状态文件 0600；`sessions.json` 不写密码。
+- 状态文件写入时限制为仅当前用户可读写（Windows 用 `icacls`，POSIX 为 0600）；会话密码只存在内存，不写 `sessions.json`。
 
 ## 目录结构
 
@@ -103,14 +103,14 @@ rsh doctor --human
 pwsh -File scripts\run_tests.ps1
 ```
 
-离线单测覆盖策略、设备库、模式守卫，共 42 项；真机端到端测试见 [`tests/README.md`](tests/README.md)。CI 在 Windows/Linux × Python 3.12/3.14 上运行同一套测试。
+离线单测覆盖策略、设备库、模式守卫、安全加固回归，共 60 项；真机端到端测试见 [`tests/README.md`](tests/README.md)。CI 在 Windows/Linux × Python 3.12/3.14 上运行同一套测试。
 
 ## 安全
 
 请先读 [`SECURITY.md`](SECURITY.md)。一句话版本：
 
 - 模式 1/2 是**策略层**防护，不是内核级沙箱；不可信代码请用容器/虚拟机。
-- 智能体始终看不到 SSH/sudo 密码明文（模式 4 的 sudo 密码仅存在于守护进程内存，且只对以 sudo 开头的命令段生效）。
+- 智能体始终看不到 SSH/sudo 密码明文（模式 4 的 sudo 密码仅存在于守护进程内存，且只对包含 sudo 段的命令生效，每条命令最多输入一次）。
 - 启动器窗口是审计面：智能体的每条命令都会显示并落盘。
 
 发现漏洞请私下联系维护者，不要直接开公开 issue。
@@ -118,7 +118,7 @@ pwsh -File scripts\run_tests.ps1
 ## 版本管理
 
 - 语义化版本：`MAJOR.MINOR.PATCH`，版本号唯一来源是 `scripts/agent_ssh/__init__.py`；
-- 每个版本对应一个 annotated tag（如 `v1.4.1`）和 `CHANGELOG.md` 条目；
+- 每个版本对应一个 annotated tag（如 `v1.4.2`）和 `CHANGELOG.md` 条目；
 - 构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`、`*.exe`、`*.zip`）不进 Git。
 
 ## 许可证

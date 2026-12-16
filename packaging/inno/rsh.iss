@@ -3,7 +3,7 @@
 ; Requires Inno Setup 6 (ISCC.exe).
 
 #ifndef Version
-  #define Version "1.4.1"
+  #define Version "1.4.2"
 #endif
 
 [Setup]
@@ -45,6 +45,7 @@ Source: "..\build\pyi\rsh.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "path-add.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "path-remove.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "stop-old-daemon.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "stop-old-daemon.ps1"; Flags: dontcopy
 Source: "..\..\LICENSE"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\..\SOURCE.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}\docs"; Flags: ignoreversion
@@ -100,11 +101,40 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
 end;
 
+procedure StopOldDaemon();
+var
+  ResultCode: Integer;
+  ScriptPath: string;
+begin
+  ScriptPath := ExpandConstant('{tmp}\stop-old-daemon.ps1');
+  ExtractTemporaryFile('stop-old-daemon.ps1');
+  Exec(
+    ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -File "' + ScriptPath + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure StopOldDaemonFromApp();
+begin
+  // During uninstall ExtractTemporaryFile is not allowed; the installed copy
+  // under {app}\tools is still on disk at usUninstall, so run that one.
+  if FileExists(ExpandConstant('{app}\tools\stop-old-daemon.ps1')) then
+    RunPowerShellScript('stop-old-daemon.ps1', '');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  // Runs before the old rsh.exe is replaced (or removed on uninstall-side
+  // upgrade), so the old daemon/launcher is no longer holding the files.
+  StopOldDaemon();
+  Sleep(300);
+  Result := '';
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    RunPowerShellScript('stop-old-daemon.ps1', '');
     CreateWrappers();
     if WizardIsTaskSelected('addtopath') then
       RunPowerShellScript('path-add.ps1', '-Dir "' + ExpandConstant('{app}') + '"');
@@ -114,5 +144,11 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
+    // Stop the launcher/daemon before removing files so the user is not left
+    // with an orphaned rsh.exe serving from a half-deleted directory.
+    StopOldDaemonFromApp();
+    Sleep(300);
     RunPowerShellScript('path-remove.ps1', '-Dir "' + ExpandConstant('{app}') + '"');
+  end;
 end;

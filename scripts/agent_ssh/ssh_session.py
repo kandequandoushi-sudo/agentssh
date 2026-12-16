@@ -16,6 +16,7 @@ import re
 import secrets
 import shlex
 import socket
+import stat
 import sys
 import time
 from dataclasses import dataclass, field
@@ -29,12 +30,26 @@ except Exception:  # pragma: no cover - reported by doctor/daemon
     paramiko = None  # type: ignore[assignment]
 
 
+# Prompts are matched only when the text ENDS at the prompt: \Z (not $, which
+# also matches before a trailing newline) plus [ \t] only.  A line such as
+# "Password:\r\n" is ordinary program output, never a prompt.
 SUDO_PROMPT = re.compile(
-    r"(?i)(?:\[sudo\]\s*)?password for [^\n:]*:\s*$"
-    r"|密码\s*[：:]\s*$"
-    r"|(?:^|\n)\s*Password:\s*$"
+    r"(?i)(?:\[sudo\]\s*)?password for [^\n:]*:[ \t]*\Z"
+    r"|密码[ \t]*[：:][ \t]*\Z"
+    r"|(?:^|\n)[ \t]*password:[ \t]*\Z"
 )
+# Without the "for <user>" prefix, "Password:" is only trusted for su/passwd;
+# any other program printing it must not receive the user's SSH password.
+SUDO_PROMPT_STRICT = re.compile(
+    r"(?i)(?:\[sudo\]\s*)?password for [^\n:]*:[ \t]*\Z"
+    r"|密码[ \t]*[：:][ \t]*\Z"
+)
+SU_SU_LIKE = re.compile(r"^\s*(?:sudo\s+(?:-\S+\s+)*)?(?:su|passwd)(?:\s|$)")
 SUDO_WRONG = re.compile(r"(?i)Sorry, try again|incorrect password|密码.*错误|对不起")
+# A prompt must stay on screen this long before we type a password, so text
+# split across two reads ("Password" + ":") or a transient match cannot leak it.
+PROMPT_DEBOUNCE = 0.15
+MAX_EXEC_OUTPUT = 4 * 1024 * 1024
 READY_PREFIX = "__RSH_READY__"
 
 
@@ -343,7 +358,10 @@ class ShellSession:
             target = posixpath.join(self.home, root[2:])
         else:
             target = root
-        result = self.exec("cd -- %s && pwd" % shlex.quote(target), timeout=15, max_output=32768)
+        # -P / pwd -P: keep the logical cwd (with symlinks) out of the picture;
+        # otherwise a workspace reached through a symlink would compare paths
+        # under two different spellings and mode 2 would reject every write.
+        result = self.exec("cd -P -- %s && pwd -P" % shlex.quote(target), timeout=15, max_output=32768)
         if result.code != 0:
             raise SessionError(
                 "进入工作目录 %s 失败：%s" % (target, result.output.strip()[:300]),
@@ -411,6 +429,12 @@ class ShellSession:
     ) -> ExecResult:
         if self.chan is None:
             raise SessionDead("SSH 会话不存在")
+        try:
+            max_output = int(max_output or 0)
+        except (TypeError, ValueError):
+            max_output = 262144
+        if max_output <= 0 or max_output > MAX_EXEC_OUTPUT:
+            max_output = MAX_EXEC_OUTPUT
         token = secrets.token_hex(6)
         marker = "__RSH_END_%s__" % token
         payload = self._build_payload(command, marker)
@@ -420,11 +444,12 @@ class ShellSession:
         started = time.time()
         timeout = float(timeout or 0)
         deadline = started + timeout if timeout > 0 else 0.0
-        prompt_re = SUDO_PROMPT
+        prompt_re = SUDO_PROMPT if SU_SU_LIKE.match(command or "") else SUDO_PROMPT_STRICT
         fed = 0
         wrong = False
         timed_out = False
         prompt_abort = False
+        prompt_since = 0.0
         grace_deadline = 0.0
         tail_text = ""
         marker_bytes = ("\n" + marker + ":").encode()
@@ -457,6 +482,23 @@ class ShellSession:
             self._send(sync_cmd)
             grace_deadline = time.time() + 6.0
 
+        def settle_prompt(now: float) -> None:
+            """A prompt has been pending since ``prompt_since``; act once stable."""
+            nonlocal prompt_since, fed, prompt_abort, tail_text
+            if not prompt_since or now - prompt_since < PROMPT_DEBOUNCE:
+                return
+            prompt_since = 0.0
+            # Feed the stored password at most once per command: whether the
+            # prompt came from sudo, or from su/passwd when the command is one
+            # of those.  Anything after that is reported, never answered.
+            if sudo_password and not abort_on_sudo_prompt and fed < 1 and not wrong:
+                self._send(sudo_password + "\n")
+                fed += 1
+                tail_text = ""
+            elif not prompt_abort:
+                prompt_abort = True
+                abort_and_sync()
+
         marker_match = None  # type: Optional[re.Match]
         sync_match = None  # type: Optional[re.Match]
         try:
@@ -472,6 +514,8 @@ class ShellSession:
                 try:
                     chunk = self.chan.recv(65536)
                 except socket.timeout:
+                    if prompt_since and not timed_out and not prompt_abort:
+                        settle_prompt(time.time())
                     continue
                 except EOFError:
                     dead("SSH 通道已被对端关闭（命令可能杀掉了 shell），已收到部分输出")
@@ -489,20 +533,15 @@ class ShellSession:
 
                 decoded_tail = (tail_text + chunk.decode("utf-8", "replace"))[-600:]
                 tail_text = decoded_tail[-600:]
-                if not timed_out:
+                if not timed_out and not prompt_abort:
                     if prompt_re.search(decoded_tail):
-                        if sudo_password and fed < 2:
-                            self._send(sudo_password + "\n")
-                            fed += 1
-                            tail_text = ""
-                        elif not prompt_abort:
-                            prompt_abort = True
-                            if fed:
-                                wrong = True
-                            abort_and_sync()
-                    elif fed and SUDO_WRONG.search(decoded_tail):
+                        if not prompt_since:
+                            prompt_since = time.time()
+                    else:
+                        prompt_since = 0.0
+                    if fed and SUDO_WRONG.search(decoded_tail):
                         wrong = True
-                        timed_out = True
+                        prompt_abort = True
                         abort_and_sync()
         except SessionError as exc:
             if not exc.output:
@@ -625,7 +664,7 @@ class ShellSession:
             self.sftp = self.client.open_sftp()
         return self.sftp
 
-    def _sftp_makedirs(self, remote_dir: str) -> None:
+    def _sftp_makedirs(self, remote_dir: str, no_symlinks: bool = False) -> None:
         sftp = self._sftp()
         remote_dir = posixpath.normpath(remote_dir or ".")
         if remote_dir in ("/", ".", ""):
@@ -635,7 +674,14 @@ class ShellSession:
         for part in [p for p in remote_dir.split("/") if p and p != "."]:
             current = posixpath.join(current, part)
             try:
-                if sftp.stat(current).st_mode & 0o170000 == 0o040000:
+                info = sftp.lstat(current)
+                if stat.S_ISLNK(info.st_mode) and no_symlinks:
+                    raise SessionError(
+                        "远端目录 %s 是符号链接，模式2 拒绝穿过它写入" % current,
+                        "POLICY_DENIED",
+                        "换一个普通目录，或让用户切到模式3/4",
+                    )
+                if info.st_mode & 0o170000 == 0o040000:
                     continue
             except IOError:
                 pass
@@ -660,26 +706,49 @@ class ShellSession:
             result["mode"] = "0o%o" % int(mode)
         return result
 
-    def put_tree(self, local_dir: str, remote_dir: str, mode: Optional[int] = None) -> Dict[str, object]:
-        """Upload a directory, keeping its relative structure and creating parents."""
+    def put_tree(
+        self,
+        local_dir: str,
+        remote_dir: str,
+        mode: Optional[int] = None,
+        no_symlinks: bool = False,
+    ) -> Dict[str, object]:
+        """Upload a directory, keeping its relative structure and creating parents.
+
+        With ``no_symlinks`` (mode 2) every existing remote directory and file
+        that would be written through is checked with ``lstat`` and refused if
+        it is a symlink, so a pre-planted link cannot redirect the upload
+        outside the workspace.
+        """
         sftp = self._sftp()
-        self._sftp_makedirs(remote_dir)
-        if mode is not None:
+        self._sftp_makedirs(remote_dir, no_symlinks=no_symlinks)
+        if mode is not None and not no_symlinks:
             sftp.chmod(remote_dir, int(mode))
         uploaded = []  # type: List[Dict[str, object]]
         total = 0
         for root, _dirs, files in os.walk(local_dir):
             rel = os.path.relpath(root, local_dir)
             remote_root = remote_dir if rel == "." else posixpath.join(remote_dir, rel.replace(os.sep, "/"))
-            self._sftp_makedirs(remote_root)
-            if mode is not None:
+            self._sftp_makedirs(remote_root, no_symlinks=no_symlinks)
+            if mode is not None and not no_symlinks:
                 sftp.chmod(remote_root, int(mode))
             for filename in files:
                 local_file = os.path.join(root, filename)
                 remote_file = posixpath.join(remote_root, filename)
+                if no_symlinks:
+                    try:
+                        info = sftp.lstat(remote_file)
+                        if stat.S_ISLNK(info.st_mode):
+                            raise SessionError(
+                                "远端文件 %s 是符号链接，模式2 拒绝覆盖它" % remote_file,
+                                "POLICY_DENIED",
+                                "换一个目标路径，或让用户切到模式3/4",
+                            )
+                    except IOError:
+                        pass
                 sftp.put(local_file, remote_file)
                 size = os.path.getsize(local_file)
-                if mode is not None:
+                if mode is not None and not no_symlinks:
                     sftp.chmod(remote_file, int(mode))
                 uploaded.append({"local_path": local_file, "remote_path": remote_file, "bytes": size})
                 total += size

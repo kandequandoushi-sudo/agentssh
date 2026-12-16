@@ -608,6 +608,14 @@ WRITE_PATH_COMMANDS = {
     "shred",
     "mkfifo",
     "mknod",
+    "gzip",
+    "gunzip",
+    "bzip2",
+    "bunzip2",
+    "xz",
+    "unxz",
+    "zstd",
+    "unzstd",
 }
 
 # Git subcommands that only read.  Mutating subcommands are deliberately absent.
@@ -767,6 +775,141 @@ def _has_inline_option(name: str, args: Sequence[str]) -> bool:
     return False
 
 
+# awk programs live on the command line unless ``-f script.awk`` is used; only
+# the file form can be treated like a workspace script.
+MODE2_AWK_NAMES = {"awk", "gawk", "mawk", "nawk"}
+
+# Short options that consume the following word as their value, per interpreter.
+_INTERPRETER_VALUE_OPTS = {
+    "python": {"-W", "-X", "--check-hash-based-pycs"},
+    "python3": {"-W", "-X", "--check-hash-based-pycs"},
+    "python2": {"-W", "-X"},
+    "perl": {"-I", "-M", "-m"},
+    "ruby": {"-I", "-r", "-C", "-E", "-F"},
+    "node": {"-r", "--require", "--import", "-C", "--conditions", "--loader"},
+    "php": {"-c", "-d", "-z"},
+    "bash": {"-o", "+o", "--rcfile", "--init-file"},
+    "sh": {"-o", "+o"},
+    "zsh": {"-o", "+o"},
+    "dash": {"-o", "+o"},
+    "fish": {"-o", "--init-command"},
+}
+
+
+def _interpreter_reads_stdin(name: str, args: Sequence[str]) -> bool:
+    """True when an interpreter would read its program from stdin.
+
+    Mode 2 rejects inline programs (``-c`` / ``-e`` / ``-r``).  Without this
+    check a bare ``python3``, ``bash -s`` or ``perl`` could still read the
+    program from a pipe, heredoc or here-string and bypass that rule.  A script
+    file argument (``python3 script.py``) keeps working as documented.
+    """
+    if name not in MODE2_INLINE_DENY:
+        return False
+    value_opts = _INTERPRETER_VALUE_OPTS.get(name, set())
+    positional: List[str] = []
+    skip_next = False
+    for arg in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg == "--":
+            continue
+        if arg.startswith("-") and arg != "-":
+            if name in ("bash", "sh", "zsh", "dash"):
+                if not arg.startswith("--") and "s" in arg[1:]:
+                    return True
+                if arg == "--stdin":
+                    return True
+            if arg in value_opts:
+                skip_next = True
+            elif arg.startswith("--"):
+                base = arg.split("=", 1)[0]
+                if base in value_opts and "=" not in arg:
+                    skip_next = True
+            continue
+        positional.append(arg)
+    return not positional or positional[0] == "-"
+
+
+def _option_values(args: Sequence[str], short: Optional[str], longs: Sequence[str] = ()) -> List[str]:
+    """Collect values passed to one option in all common spellings.
+
+    Handles ``-o V``, ``-oV``, clustered ``-czf V`` / ``-cVf`` and long forms
+    ``--opt V`` / ``--opt=V``.  ``short`` of ``None`` matches long forms only.
+    """
+    values: List[str] = []
+    long_set = tuple(longs)
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            break
+        if arg.startswith("--"):
+            base, sep, attached = arg.partition("=")
+            if base in long_set:
+                if sep:
+                    values.append(attached)
+                elif index + 1 < len(args):
+                    values.append(args[index + 1])
+                    index += 1
+            index += 1
+            continue
+        if short and arg.startswith("-") and arg != "-":
+            body = arg[1:]
+            pos = body.find(short)
+            if pos >= 0:
+                rest = body[pos + 1 :]
+                if rest:
+                    values.append(rest)
+                elif index + 1 < len(args):
+                    values.append(args[index + 1])
+                    index += 1
+        index += 1
+    return values
+
+
+def _sed_scripts(args: Sequence[str]) -> List[str]:
+    """Return sed script texts given via -e/--expression or the first operand."""
+    scripts: List[str] = []
+    explicit = False
+    positional: List[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("-e", "--expression") and index + 1 < len(args):
+            scripts.append(args[index + 1])
+            explicit = True
+            index += 2
+            continue
+        if arg.startswith("--expression="):
+            scripts.append(arg.split("=", 1)[1])
+            explicit = True
+            index += 1
+            continue
+        if arg.startswith("-e") and not arg.startswith("--") and len(arg) > 2:
+            scripts.append(arg[2:])
+            explicit = True
+            index += 1
+            continue
+        if arg in ("-f", "--file"):
+            explicit = True
+            index += 2
+            continue
+        if arg.startswith("--file="):
+            explicit = True
+            index += 1
+            continue
+        if arg.startswith("-") and arg != "-":
+            index += 1
+            continue
+        positional.append(arg)
+        index += 1
+    if not explicit and positional:
+        scripts.append(positional[0])
+    return scripts
+
+
 def _has_recursive_flag(args: Sequence[str]) -> bool:
     for arg in args:
         if arg == "--recursive":
@@ -803,6 +946,7 @@ class Policy:
         self.root = posixpath.normpath(root or home or "/")
         self.cwd = posixpath.normpath(cwd or self.root)
         self.home = posixpath.normpath(home or self.root)
+        self._pending_cd: Optional[str] = None
 
     # -- helpers -----------------------------------------------------------
     def _deny(self, code: str, message: str, hint: str = "", parsed: Optional[Parsed] = None) -> Decision:
@@ -912,11 +1056,17 @@ class Policy:
             if self.mode == 1:
                 error = self._check_mode1(name, args, segment, parsed)
             elif self.mode == 2:
+                self._pending_cd = None
                 error = self._check_mode2(name, args, segment, parsed, write_paths, force)
             else:
                 error = self._check_mode34(name, args, parsed, force)
             if error:
                 return error
+            if self.mode == 2 and self._pending_cd is not None:
+                # Later segments in the same command line see the new directory,
+                # so ``cd sub && rm x`` resolves ``x`` inside ``sub``.
+                self.cwd = util.normalize_remote(self._pending_cd, self.cwd, self.home)
+                self._pending_cd = None
 
         return Decision(
             allowed=True,
@@ -1012,8 +1162,18 @@ class Policy:
             if "-c" in args or "--clear" in args or "-C" in args:
                 return "dmesg 清除缓冲区属于写操作，模式1禁止"
         if name == "date":
-            if "-s" in args or "--set" in args:
+            if "-s" in args or "--set" in args or any(a.startswith("--set=") for a in args):
                 return "date -s 会修改系统时间，模式1禁止"
+            if any(not a.startswith("-") for a in args):
+                return "date 带位置参数会设置系统时间，模式1禁止"
+        if name == "hostnamectl":
+            positional = [a for a in args if not a.startswith("-")]
+            if positional and positional[0] not in ("status", "show", "info") and positional != ["hostname"]:
+                return "hostnamectl 只允许 status/show 查询，修改主机名属于写操作"
+        if name == "timedatectl":
+            positional = [a for a in args if not a.startswith("-")]
+            if positional and positional[0] not in ("status", "show", "timesync-status", "show-timesync", "list-timezones"):
+                return "timedatectl 只允许状态查询，修改时间/时区/校时属于写操作"
         if name == "hostname":
             if any(not a.startswith("-") for a in args):
                 return "hostname 带参数会修改主机名，模式1禁止"
@@ -1087,12 +1247,32 @@ class Policy:
         if sub == "config":
             if not any(a.startswith("--get") or a in ("--list", "-l") for a in rest):
                 return "模式1 的 git config 仅允许 --get/--list 查询"
+        if sub == "reflog":
+            if any(a in ("expire", "delete", "drop") for a in rest):
+                return "模式1 的 git reflog 只允许查看，expire/delete/drop 会改写 reflog"
         if sub == "remote":
             if "-v" not in rest and "--verbose" not in rest:
                 return "模式1 的 git remote 仅允许 -v"
         return None
 
     # -- mode 2 ------------------------------------------------------------
+    def _parse_cd(self, args: List[str]) -> Tuple[Optional[str], Optional[str]]:
+        """Mode 2 ``cd``: one optional target, no options other than a leading ``--``.
+
+        ``cd -- /etc``, ``cd -P /etc`` and ``cd -L /etc`` all change to ``/etc``
+        in bash, so flag words must be rejected instead of being treated as a
+        relative directory name.
+        """
+        rest = list(args)
+        if rest and rest[0] == "--":
+            rest = rest[1:]
+        for arg in rest:
+            if arg.startswith("-"):
+                return None, "模式2 不允许 cd 的选项 %r（-L/-P/-e/- 等）" % arg
+        if len(rest) > 1:
+            return None, "cd 只接受一个目标目录"
+        return (rest[0] if rest else self.home), None
+
     def _check_mode2(
         self,
         name: str,
@@ -1132,6 +1312,25 @@ class Policy:
                 "把代码写成工作目录里的脚本文件再执行",
                 parsed,
             )
+        if _interpreter_reads_stdin(name, args):
+            return self._deny(
+                "POLICY_DENIED",
+                "模式2 不允许 %s 从标准输入/管道/heredoc 读取程序，无法校验写入路径" % name,
+                "把代码写成工作目录里的脚本文件再执行（如 %s script.py）" % name,
+                parsed,
+            )
+        if name in MODE2_AWK_NAMES:
+            has_script_file = any(
+                a in ("-f", "--file") or a.startswith("--file=") or (a.startswith("-f") and len(a) > 2 and not a.startswith("--"))
+                for a in args
+            )
+            if not has_script_file:
+                return self._deny(
+                    "POLICY_DENIED",
+                    "模式2 不允许 %s 内联程序（可执行 system() 或写任意文件）" % name,
+                    "把 awk 程序写成工作目录里的 script.awk，再用 -f script.awk 执行",
+                    parsed,
+                )
         if name == "git":
             if any(a == "push" for a in args):
                 return self._deny("POLICY_DENIED", "模式2 不允许 git push", parsed=parsed)
@@ -1147,15 +1346,14 @@ class Policy:
                 return self._deny("POLICY_DENIED", error, "模式2 只能写入 %s 及其子目录" % self.root, parsed)
 
         if name == "cd":
-            if not args:
-                target = self.home
-            elif args[0] == "-":
-                return self._deny("POLICY_DENIED", "模式2 不支持 cd -", parsed=parsed)
-            else:
-                target = args[0]
+            target, cd_error = self._parse_cd(args)
+            if cd_error:
+                return self._deny("POLICY_DENIED", cd_error, "模式2 只能在 %s 内切换目录" % self.root, parsed)
+            assert target is not None
             error = self._check_path(target, "cd 目标")
             if error:
                 return self._deny("POLICY_DENIED", error, "模式2 只能在 %s 内切换目录" % self.root, parsed)
+            self._pending_cd = target
             return None
 
         if name in ("rm", "shred") and not force and self._deletes_root(name, args):
@@ -1215,6 +1413,9 @@ class Policy:
     def _check_git_write_paths(self, args: List[str], paths: List[str]) -> Optional[str]:
         """Mode 2: catch git options that write outside the workspace."""
         for index, arg in enumerate(args):
+            base = arg.split("=", 1)[0]
+            if base in ("-c", "--config-env", "--exec-path"):
+                return "模式2 不允许 git 的 %s 选项（可改变配置或执行外部程序）" % base
             for option in ("-C", "--git-dir", "--work-tree", "--separate-git-dir"):
                 if arg == option and index + 1 < len(args):
                     error = self._check_path(args[index + 1], "git %s 目录" % option, paths)
@@ -1222,6 +1423,11 @@ class Policy:
                         return error
                 elif arg.startswith(option + "="):
                     error = self._check_path(arg.split("=", 1)[1], "git %s 目录" % option, paths)
+                    if error:
+                        return error
+                elif option == "-C" and arg.startswith("-C") and len(arg) > 2 and not arg.startswith("--"):
+                    # git accepts the attached form ``-C/path`` as well.
+                    error = self._check_path(arg[2:], "git -C 目录", paths)
                     if error:
                         return error
 
@@ -1338,6 +1544,22 @@ class Policy:
                     return error
             return None
 
+        if name in ("gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zstd", "unzstd"):
+            # These rewrite files in place (and usually delete the source).
+            # -c/-t/-l only read and write to stdout, so they stay usable.
+            read_only = any(
+                a in ("-c", "--stdout", "--to-stdout", "-t", "--test", "-l", "--list")
+                or (a.startswith("-") and not a.startswith("--") and any(ch in a[1:] for ch in "ctl"))
+                for a in args
+            )
+            if read_only:
+                return None
+            for raw in positional():
+                error = self._add_path(raw, "%s 文件" % name, paths)
+                if error:
+                    return error
+            return None
+
         if name in ("chmod", "chown", "chgrp"):
             rest = positional()
             for raw in rest[1:]:
@@ -1347,15 +1569,14 @@ class Policy:
             return None
 
         if name == "cp":
+            targets = _option_values(args, "t", ("--target-directory",))
+            for raw in targets:
+                error = self._add_path(raw, "cp 目标目录", paths)
+                if error:
+                    return error
+            if targets:
+                return None
             positional_args = positional()
-            target_dir = None
-            for index, arg in enumerate(args):
-                if arg in ("-t", "--target-directory") and index + 1 < len(args):
-                    target_dir = args[index + 1]
-                elif arg.startswith("--target-directory="):
-                    target_dir = arg.split("=", 1)[1]
-            if target_dir is not None:
-                return self._add_path(target_dir, "cp 目标目录", paths)
             if len(positional_args) >= 2:
                 return self._add_path(positional_args[-1], "cp 目标", paths)
             return None
@@ -1369,6 +1590,20 @@ class Policy:
 
         if name == "install":
             positional_args = positional()
+            target_dir = _option_values(args, "t", ("--target-directory",))
+            if target_dir:
+                for raw in target_dir:
+                    error = self._add_path(raw, "install 目标目录", paths)
+                    if error:
+                        return error
+                return None
+            if any(a in ("-d", "--directory") for a in args):
+                # ``install -d DIR...`` creates every operand as a directory.
+                for raw in positional_args:
+                    error = self._add_path(raw, "install -d 目录", paths)
+                    if error:
+                        return error
+                return None
             if len(positional_args) >= 2:
                 return self._add_path(positional_args[-1], "install 目标", paths)
             return None
@@ -1380,6 +1615,14 @@ class Policy:
             return None
 
         if name == "sed":
+            for script in _sed_scripts(args):
+                # sed's w/W commands write a file even without -i.
+                match = re.search(r"(?:^|[;\n{}])\s*(?:[0-9$,~+!/]+\s*)?[wW]\s+(\S+)", script)
+                if match:
+                    target = match.group(1).strip("'\"")
+                    error = self._add_path(target, "sed w 输出", paths)
+                    if error:
+                        return error
             inplace = any(
                 arg == "-i"
                 or arg.startswith("--in-place")
@@ -1396,11 +1639,10 @@ class Policy:
             return None
 
         if name == "sort":
-            for index, arg in enumerate(args):
-                if arg == "-o" and index + 1 < len(args):
-                    return self._add_path(args[index + 1], "sort -o", paths)
-                if arg.startswith("--output="):
-                    return self._add_path(arg.split("=", 1)[1], "sort --output", paths)
+            for raw in _option_values(args, "o", ("--output",)):
+                error = self._add_path(raw, "sort -o", paths)
+                if error:
+                    return error
             return None
 
         if name == "uniq":
@@ -1410,23 +1652,20 @@ class Policy:
             return None
 
         if name == "tar":
-            for index, arg in enumerate(args):
-                if arg in ("-f", "--file") and index + 1 < len(args):
-                    error = self._add_path(args[index + 1], "tar 归档文件", paths)
-                    if error:
-                        return error
-                elif arg.startswith("--file="):
-                    error = self._add_path(arg.split("=", 1)[1], "tar 归档文件", paths)
-                    if error:
-                        return error
-                if arg in ("-C", "--directory") and index + 1 < len(args):
-                    error = self._add_path(args[index + 1], "tar -C", paths)
-                    if error:
-                        return error
-                elif arg.startswith("--directory="):
-                    error = self._add_path(arg.split("=", 1)[1], "tar --directory", paths)
-                    if error:
-                        return error
+            for arg in args:
+                base = arg.split("=", 1)[0]
+                if base in ("--use-compress-program", "--to-command", "--info-script", "-I", "-F") or (
+                    arg.startswith("-I") and not arg.startswith("--")
+                ):
+                    return "tar 的 %s 会执行外部程序，模式2禁止" % base
+            for raw in _option_values(args, "f", ("--file",)):
+                error = self._add_path(raw, "tar 归档文件", paths)
+                if error:
+                    return error
+            for raw in _option_values(args, "C", ("--directory",)):
+                error = self._add_path(raw, "tar -C", paths)
+                if error:
+                    return error
             return None
 
         if name == "zip":
@@ -1439,22 +1678,32 @@ class Policy:
             for index, arg in enumerate(args):
                 if arg == "-d" and index + 1 < len(args):
                     return self._add_path(args[index + 1], "unzip -d", paths)
+                if arg.startswith("-d") and not arg.startswith("--") and len(arg) > 2:
+                    return self._add_path(arg[2:], "unzip -d", paths)
             return None
 
         if name == "curl":
-            for index, arg in enumerate(args):
-                if arg in ("-o", "--output") and index + 1 < len(args):
-                    return self._add_path(args[index + 1], "curl 输出", paths)
-                if arg.startswith("--output="):
-                    return self._add_path(arg.split("=", 1)[1], "curl 输出", paths)
-                if arg == "--output-dir" and index + 1 < len(args):
-                    return self._add_path(args[index + 1], "curl 输出目录", paths)
+            targets: List[str] = []
+            targets += _option_values(args, "o", ("--output",))
+            targets += _option_values(args, "D", ("--dump-header",))
+            targets += _option_values(args, "c", ("--cookie-jar",))
+            targets += _option_values(args, None, ("--output-dir", "--etag-save", "--trace", "--trace-ascii", "--stderr"))
+            for raw in targets:
+                error = self._add_path(raw, "curl 输出", paths)
+                if error:
+                    return error
             return None
 
         if name == "wget":
-            for index, arg in enumerate(args):
-                if arg in ("-O", "--output-document", "-P", "--directory-prefix") and index + 1 < len(args):
-                    return self._add_path(args[index + 1], "wget 输出", paths)
+            targets: List[str] = []
+            targets += _option_values(args, "O", ("--output-document",))
+            targets += _option_values(args, "P", ("--directory-prefix",))
+            targets += _option_values(args, "o", ("--output-file",))
+            targets += _option_values(args, "a", ("--append-output",))
+            for raw in targets:
+                error = self._add_path(raw, "wget 输出", paths)
+                if error:
+                    return error
             return None
 
         if name == "find":
@@ -1471,17 +1720,20 @@ class Policy:
             return None
 
         if name == "make":
-            for index, arg in enumerate(args):
-                if arg == "-C" and index + 1 < len(args):
-                    return self._add_path(args[index + 1], "make -C", paths)
+            for raw in _option_values(args, "C", ("--directory",)):
+                error = self._add_path(raw, "make -C", paths)
+                if error:
+                    return error
             return None
 
         if name == "cmake":
-            for index, arg in enumerate(args):
-                if arg in ("-S", "-B") and index + 1 < len(args):
-                    error = self._add_path(args[index + 1], "cmake %s" % arg, paths)
-                    if error:
-                        return error
+            targets: List[str] = []
+            targets += _option_values(args, "S")
+            targets += _option_values(args, "B")
+            for raw in targets:
+                error = self._add_path(raw, "cmake -S/-B", paths)
+                if error:
+                    return error
             return None
 
         return None

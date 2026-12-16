@@ -18,7 +18,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1
 
 脚本会：
 
-1. 读取 `scripts\agent_ssh\__init__.py` 的版本号（语义化版本，如 `1.4.1`）；
+1. 读取 `scripts\agent_ssh\__init__.py` 的版本号（语义化版本，如 `1.4.2`）；
 2. 调用 `packaging\build.ps1 -ExeOnly`，用 PyInstaller 打出独立的 `packaging\build\pyi\rsh.exe`（含 GUI/CLI/MCP 与 paramiko）；
 3. 校验 `rsh.exe --version` 与版本号一致；
 4. 调用 Inno Setup 编译 `packaging\inno\rsh.iss`；
@@ -32,8 +32,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1
 - `DefaultDirName={localappdata}\Programs\rsh`，`DisableDirPage=no`：用户可自选安装目录；
 - `PrivilegesRequired=lowest`：按当前用户安装，不弹 UAC；请选择当前用户有写权限的目录；
 - 可选任务：桌面快捷方式、加入用户 PATH（`path-add.ps1` 会把新目录放到 PATH 最前）；
-- 安装时调用 `stop-old-daemon.ps1` 停掉旧版守护进程；
-- 卸载时调用 `path-remove.ps1` 删除 PATH 条目，并删除快捷方式、程序文件；`%USERPROFILE%\.rsh` 中的设备、日志、`known_hosts` **默认保留**；
+- 安装前（`PrepareToInstall`，复制文件之前）用临时解压出的 `stop-old-daemon.ps1` 停掉旧版守护进程/启动器（只结束经进程路径或命令行确认属于 rsh/python agent_ssh 的 pid，校验不通过不杀）；
+- 卸载时（删除文件之前）同样先停旧进程，再调用 `path-remove.ps1` 删除 PATH 条目，并删除快捷方式、程序文件；`%USERPROFILE%\.rsh` 中的设备、日志、`known_hosts` **默认保留**；
 - 安装包完全离线，不下载 Python 或任何依赖。
 
 ## 旧的自制安装器（备用）
@@ -64,6 +64,6 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1 -Sign
 - 构建用 Python **必须带完整 tkinter**（有 `tcl\` 目录）。默认用
   `C:\Users\Administrator\AppData\Local\Programs\Python\Python314\python.exe`；
   用精简运行时会丢失 GUI。
-- `rsh.exe` 用 console 子系统：GUI 启动时自己隐藏控制台，`rsh mcp` 的 stdio 才能正常工作。
+- `rsh.exe` 用 console 子系统：GUI 启动时只在当前进程独占该控制台（例如双击新窗口）时才隐藏它，从已有终端启动不会隐藏用户终端；`rsh mcp` 的 stdio 能正常工作。
 - 安装包默认不签名，Windows SmartScreen 可能提示“未知发布者”；需要签名时用上面的 `-Sign`。
 - Inno Setup 6.7 官方安装包没有简体中文语言文件，向导按钮是英文；协议正文、任务说明是中文。

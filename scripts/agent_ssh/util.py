@@ -190,13 +190,18 @@ def _dpapi(data: bytes, protect: bool) -> bytes:
 
 
 def seal_secret(secret: str) -> Dict[str, str]:
-    """Return a JSON-serialisable, at-rest protected representation."""
+    """Return a JSON-serialisable, at-rest protected representation.
+
+    On Windows the password is only ever stored DPAPI-encrypted.  If DPAPI
+    fails we raise instead of silently falling back to Base64, which would
+    look "protected" while being trivially reversible.
+    """
     raw = secret.encode("utf-8")
     if os.name == "nt":
         try:
             return {"scheme": "dpapi", "data": b64e(_dpapi(raw, True))}
-        except Exception:
-            pass
+        except Exception as exc:
+            raise OSError("Windows DPAPI 加密失败，未保存密码：%s" % exc)
     return {"scheme": "file0600", "data": b64e(raw)}
 
 

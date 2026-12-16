@@ -315,7 +315,11 @@ class Daemon:
         name = self._session_name(payload)
         command = payload.get("command") or ""
         timeout = float(payload.get("timeout") or 30)
-        max_output = int(payload.get("max_output") or 262144)
+        try:
+            max_output = int(payload.get("max_output") or 262144)
+        except (TypeError, ValueError):
+            max_output = 262144
+        max_output = max(4096, min(max_output, 4 * 1024 * 1024))
         force = bool(payload.get("force"))
         if not command.strip():
             raise RshError("command 不能为空", "BAD_REQUEST")
@@ -408,7 +412,8 @@ class Daemon:
                     "reconnected": False,
                 }
 
-            if result.sudo_wrong:                return {
+            if result.sudo_wrong:
+                return {
                     "ok": False,
                     "session": name,
                     "needs_sudo": True,
@@ -559,7 +564,7 @@ class Daemon:
                             "POLICY_DENIED",
                         )
             if is_dir:
-                info = session.put_tree(local_path, remote_abs, mode=mode)
+                info = session.put_tree(local_path, remote_abs, mode=mode, no_symlinks=(session.mode == 2))
             else:
                 info = session.put(local_path, remote_abs, mode=mode)
         return _ok(session=name, local_path=local_path, **info)
@@ -734,13 +739,21 @@ class Daemon:
         try:
             conn.settimeout(30)
             raw = bytearray()
-            while len(raw) < MAX_REQUEST:
+            too_large = False
+            while True:
+                if len(raw) >= MAX_REQUEST:
+                    too_large = True
+                    break
                 chunk = conn.recv(65536)
                 if not chunk:
                     break
                 raw += chunk
                 if b"\n" in chunk:
                     break
+            if too_large or (b"\n" not in raw and len(raw) >= MAX_REQUEST):
+                response = _error("请求超过 %d 字节上限" % MAX_REQUEST, "REQUEST_TOO_LARGE")
+                conn.sendall((json.dumps(response, ensure_ascii=False) + "\n").encode("utf-8"))
+                return
             line = bytes(raw).split(b"\n", 1)[0]
             if not line.strip():
                 return

@@ -18,7 +18,19 @@ def _hide_console() -> None:
         import ctypes
 
         hwnd = ctypes.windll.kernel32.GetConsoleWindow()
-        if hwnd:
+        if not hwnd:
+            return
+        # Hide only a console this process exclusively owns (double-click /
+        # fresh window).  When rsh is started from an existing terminal, that
+        # console also hosts the user's shell — leaving it visible avoids
+        # making the user's own terminal disappear.
+        kernel32 = ctypes.windll.kernel32
+        get_list = kernel32.GetConsoleProcessList
+        get_list.argtypes = [ctypes.POINTER(ctypes.c_ulong), ctypes.c_ulong]
+        get_list.restype = ctypes.c_ulong
+        pids = (ctypes.c_ulong * 2)()
+        count = get_list(pids, 2)
+        if count <= 1:
             ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
     except Exception:
         pass

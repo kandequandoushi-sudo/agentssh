@@ -1,10 +1,10 @@
 本机已经装好 rsh 了 —— 给新智能体只发 AGENT_USAGE.md，不要重装。
 
-★ 使用方式（v1.4.1）：每一次都要用户亲自拉起。
-  1) 双击桌面「rsh 启动器」（或 %USERPROFILE%\.rsh\bin\启动rsh.cmd）。
-     打开的是图形窗口：左边是已保存设备，右边填 IP / 用户名 / 密码，下面选权限模式（1-4）。
+★ 使用方式（v1.4.2）：每一次都要用户亲自拉起。
+  1) 双击桌面「rsh 启动器」（或安装目录下的 启动rsh.cmd / rsh-gui.cmd）。
+     打开的是图形窗口：左边是已保存设备，右边填 IP / 用户名 / 密码，下面选权限模式（默认 3 受控）。
      - 双击左边某台设备 = 直接连（密码已加密保存时不用再输）。
-     - 第一次用：填 IP、登录用户名、密码，勾“记住这台设备”，然后点「连接」。
+     - 第一次用：填 IP、登录用户名、密码，点「连接」；需要下次复用再勾“记住这台设备”，并自行决定是否勾“保存密码”。
   2) 保持窗口打开，智能体就能用 rsh exec 执行命令、拿结果。
      窗口底部「智能体活动」会实时打印智能体的每一条命令（时间/退出码/耗时/命令原文），
      同样的记录也写进 %USERPROFILE%\.rsh\daemon.log。
@@ -17,8 +17,8 @@
 - 已在用的电脑：把 AGENT_USAGE.md 发给智能体，对它说：
   “rsh 已装好，先读 AGENT_USAGE.md，按里面的命令直接用，不要重新安装。”
 
-- 全新电脑（第一次）：安装包不在 Git 仓库里（46MB+，`.gitignore` 已排除）。
-  先运行 `packaging\build-inno.ps1`，产物在 `Releases\1.4.1\rsh-setup-1.4.1.exe`，再双击安装。
+- 全新电脑（第一次）：安装包不在 Git 仓库里（约 19MB，`.gitignore` 已排除）。
+  先运行 `packaging\build-inno.ps1`，产物在 `Releases\1.4.2\rsh-setup-1.4.2.exe`，再双击安装。
   向导会要求同意 GPLv3 许可证，并允许自选安装目录；装完是所选目录下的 rsh.exe + 快捷方式 + PATH。
   也可以直接用源码安装：`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`。
   卸载用同一个安装包或“应用和功能”里的 rsh（可选保留 devices.json 和日志）。
@@ -28,4 +28,5 @@
   换电脑或换 Windows 用户才需要再装。
 
 卸载/还原（如果装过）：
-  powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1
+  安装包版：设置 → 应用 → rsh → 卸载（或开始菜单「卸载 rsh」）。
+  源码安装版：powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1

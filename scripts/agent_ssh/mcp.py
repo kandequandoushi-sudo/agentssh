@@ -154,6 +154,11 @@ def _call_tool(name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
     raise ValueError("未知工具 %r" % name)
 
 
+# Versions whose handshake we implement.  An unknown/unsupported request must
+# be answered with one we do support (MCP lifecycle spec), not echoed back.
+SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
+
+
 def handle_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     method = message.get("method")
     msg_id = message.get("id")
@@ -161,16 +166,19 @@ def handle_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
     if method == "initialize":
         requested = params.get("protocolVersion") or PROTOCOL_VERSION
+        agreed = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else PROTOCOL_VERSION
         return {
             "jsonrpc": "2.0",
             "id": msg_id,
             "result": {
-                "protocolVersion": requested,
+                "protocolVersion": agreed,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "agentssh", "version": __version__},
             },
         }
-    if method in ("notifications/initialized", "notifications/cancelled"):
+    # JSON-RPC notifications (no id) never get a response; unknown ones are
+    # still notifications, not "method not found" errors.
+    if msg_id is None or (isinstance(method, str) and method.startswith("notifications/")):
         return None
     if method == "ping":
         return {"jsonrpc": "2.0", "id": msg_id, "result": {}}

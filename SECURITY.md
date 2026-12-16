@@ -20,9 +20,9 @@
 
 - SSH 密码默认只存在于启动器 / 守护进程内存，不写盘；
 - 用户勾选“记住设备”时，只把 **DPAPI（当前 Windows 用户作用域）** 加密后的密文写入 `devices.json`，换 Windows 账号无法解密；
-- `sessions.json` 从不写密码；RPC 不返回密码；
+- 会话密码不写 `sessions.json`（该文件不是密码存储）；守护进程 spec 只在内存中，RPC 不返回密码；
 - 模式 3 的 sudo 密码必须由用户在自己的终端执行 `rsh unlock --ask-pass` 输入，智能体无法代输；
-- 模式 4 的 sudo 密码只保存在守护进程内存，且**仅在命令段以 `sudo`/`su`/`doas` 开头时**自动写入提示；`ssh host 'sudo ...'`、`bash -c "sudo ..."` 不会获得密码。
+- 模式 4 的 sudo 密码只保存在守护进程内存，且**仅在命令中存在 `sudo`/`su`/`doas`/`pkexec` 段时**才向真实提示输入，**每条命令最多一次**；提示必须以 `[sudo] password for ...:` 形式出现在输出末尾并稳定约 0.15 秒，无用户名的 `Password:` 只对 `su`/`passwd` 命令生效；`ssh host 'sudo ...'`、`bash -c "sudo ..."` 不会获得密码。
 
 ## 各模式的防护与边界
 
@@ -30,7 +30,7 @@
 
 **承诺**：不通过本工具修改远端文件。
 
-已拦截：`put` 上传、重定向写文件、`tee`、`find -delete/-exec`、`sed -i`、`sudo`、命令替换、环境变量赋值、常见 `git` 写子命令与危险全局选项。
+已拦截：`put` 上传、重定向写文件、`tee`、`find -delete/-exec`、`sed -i`、`sudo`、命令替换、环境变量赋值、常见 `git` 写子命令与危险全局选项、`hostnamectl set-hostname`/`timedatectl set-time`/`date <时间>`/`git reflog expire|delete` 等会改系统状态或历史的“查询类”命令。
 
 **残余风险**：这是命令白名单，不是只读挂载。
 
@@ -40,9 +40,9 @@
 
 ### 模式 2（工作目录）
 
-**承诺**：策略能识别的写路径必须落在 `--root` 内；`cd` 不能离开；符号链接逃逸用远端 `readlink -f` 校验，校验不可用则拒绝写入（fail-closed）。
+**承诺**：策略能识别的写路径必须落在 `--root` 内；`cd` 只接受一个普通目录且不能离开（后续命令按切换后的 cwd 判定）；符号链接逃逸用远端 `readlink -f` 校验，校验不可用则拒绝写入（fail-closed）；目录上传逐级 `lstat`，不穿过已有符号链接。
 
-已拦截：`sudo`、`apt`、`ssh/scp`、解释器内联代码、`command`/`builtin` 包装、`git` 的 `-C`/`--git-dir`/`--work-tree`/全局 config 等写路径、递归删除工作根或家目录（除非 `--force`）。
+已拦截：`sudo`、`apt`、`ssh/scp`、解释器内联代码与从 stdin/heredoc/管道读程序（`python3 -c`、`python3 -`、`bash -lc`、`bash -s`、`awk` 无脚本文件）、`command`/`builtin` 包装、`git` 的 `-C`/`-c`/`--git-dir`/`--work-tree`/全局 config 等写路径、`tar` 外部程序选项、`curl/wget/unzip/install/gzip/sort/sed/make/cmake` 的输出路径（含附着写法）、递归删除工作根或家目录（除非 `--force`）。
 
 **残余风险**：
 
@@ -59,7 +59,7 @@
 
 ### 模式 4（完全）
 
-**承诺**：无命令限制，但密码只在命令段以 sudo 开头时喂入。
+**承诺**：无命令限制，但密码只在命令包含 sudo/su/doas/pkexec 段时喂入，每条命令最多一次，且只回应真实的 sudo 提示（或 `su`/`passwd` 的 `Password:`）。
 
 **残余风险**：等同于把 SSH 登录能力交给智能体。只用于一次性测试机或完全可信环境。
 
@@ -71,10 +71,10 @@
 
 ## 已知的产品级风险
 
-- 安装包**未做代码签名**，Windows SmartScreen 可能提示未知发布者；请从可信来源获取并核对哈希；
+- 安装包默认**未做代码签名**（`build-inno.ps1 -Sign` 可在配置好 `signtool.exe` 与证书后签名 `rsh.exe` 和安装包），Windows SmartScreen 可能提示未知发布者；请从可信来源获取并核对哈希；
 - 离线 wheels 未在本工具内做哈希校验，依赖 pip 与仓库完整性；
 - 安装器会修改用户 PATH、创建桌面/开始菜单快捷方式；卸载脚本可还原；
-- 守护进程 token 存在用户目录（0600），同用户进程可读——本工具不防本机同用户攻击。
+- 守护进程 token 存在用户目录（Windows `icacls` 仅当前用户 / POSIX 0600），同用户进程可读——本工具不防本机同用户攻击。
 
 ## 报告漏洞
 
@@ -82,4 +82,4 @@
 
 ## 支持范围
 
-仅最新发布版本（当前 1.4.1）接受安全修复。旧版本请先升级。
+仅最新发布版本（当前 1.4.2）接受安全修复。旧版本请先升级。

@@ -11,6 +11,7 @@ The console launcher (``rsh start --console``) is kept as a fallback.
 from __future__ import annotations
 
 import ctypes
+import os
 import queue
 import sys
 import threading
@@ -45,7 +46,7 @@ MODE_DESC = {
     1: "只读：只能查看（ls / cat / grep / ps / df …），不能修改文件、不能上传、不能 sudo。适合“帮我看看这台机器”。",
     2: "工作目录：命令随便跑，但写操作只能落在你指定的目录里，不能 cd 出去、不能 sudo。适合改某个项目。",
     3: "受控：所有命令都能跑，唯独 sudo 需要你在自己的终端执行 rsh unlock 手动输密码。日常运维推荐。",
-    4: "完全：所有命令都能跑，sudo 密码由程序自动输入（只对以 sudo 开头的命令）。只建议用在测试机 / 虚拟机。",
+    4: "完全：所有命令都能跑，sudo 密码由程序自动输入（仅当命令包含 sudo 段时，每条命令最多输入一次）。只建议用在测试机 / 虚拟机。",
 }
 
 
@@ -134,10 +135,11 @@ class LauncherApp:
         self.var_user = tk.StringVar()
         self.var_pass = tk.StringVar()
         self.var_root = tk.StringVar()
-        self.var_mode = tk.IntVar(value=4)
-        self.var_mode_desc = tk.StringVar(value=MODE_DESC[4])
-        self.var_remember = tk.BooleanVar(value=True)
-        self.var_save_pass = tk.BooleanVar(value=True)
+        self.var_mode = tk.IntVar(value=3)
+        self.var_mode_desc = tk.StringVar(value=MODE_DESC[3])
+        # Opt-in: neither "remember device" nor "save password" is pre-checked.
+        self.var_remember = tk.BooleanVar(value=False)
+        self.var_save_pass = tk.BooleanVar(value=False)
 
         self._build_header()
 
@@ -359,7 +361,7 @@ class LauncherApp:
         self.var_mode.set(int(entry.get("mode") or 4))
         has_secret = bool(devices.password_of(entry))
         self.var_pass.set("")
-        self.var_save_pass.set(True)
+        self.var_save_pass.set(False)
         self.set_status("已选择 %s%s" % (
             entry.get("name") or entry.get("host"),
             "（密码已保存，留空即沿用）" if has_secret else "（需要输入密码）"), "info")
@@ -372,9 +374,9 @@ class LauncherApp:
         for var in (self.var_name, self.var_host, self.var_user, self.var_pass, self.var_root):
             var.set("")
         self.var_port.set("22")
-        self.var_mode.set(4)
-        self.var_remember.set(True)
-        self.var_save_pass.set(True)
+        self.var_mode.set(3)
+        self.var_remember.set(False)
+        self.var_save_pass.set(False)
         self.set_status("新建连接：填写 IP / 用户名 / 密码后点“连接”", "info")
         self.on_mode_change()
 
@@ -446,7 +448,21 @@ class LauncherApp:
         }
         saved_secret = None
         if self.current_index is not None and 0 <= self.current_index < len(self.devices):
-            saved_secret = devices.password_of(self.devices[self.current_index])
+            entry = self.devices[self.current_index]
+            # Only reuse the stored password while the form still points at
+            # the very same target; editing host/user/port must not send the
+            # old device's password to a different machine.
+            try:
+                form_port = int(values["port"] or 22)
+            except (TypeError, ValueError):
+                form_port = None
+            same_target = (
+                str(entry.get("host") or "").strip().lower() == values["host"].strip().lower()
+                and str(entry.get("user") or "") == values["user"].strip()
+                and (form_port is None or int(entry.get("port") or 22) == form_port)
+            )
+            if same_target:
+                saved_secret = devices.password_of(entry)
         if not values["password"] and saved_secret:
             values["password"] = saved_secret
         try:
@@ -559,7 +575,11 @@ class LauncherApp:
         if self.pending_name:
             payload["name"] = self.pending_name
         if self.pending_save_password:
-            payload["secret"] = util.seal_secret(spec["password"])
+            try:
+                payload["secret"] = util.seal_secret(spec["password"])
+            except OSError as exc:
+                self.append_log("密码未保存：%s" % exc, "warn")
+                self.pending_save_password = False
         try:
             devices.upsert(payload)
             self.refresh_devices()
@@ -609,6 +629,13 @@ def main() -> int:
         root = tk.Tk()
     except Exception as exc:  # no Tk at all → fall back to the console launcher
         print("无法启动图形界面（%s），改用命令行启动器。" % exc)
+        if os.name == "nt":
+            try:
+                hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+                if hwnd:
+                    ctypes.windll.user32.ShowWindow(hwnd, 5)  # SW_SHOW
+            except Exception:
+                pass
         from .launcher import main as console_main
 
         return console_main()

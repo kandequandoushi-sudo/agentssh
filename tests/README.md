@@ -9,6 +9,7 @@ py -m unittest discover -s tests -v
 - `test_policy.py`：四种模式的命令策略、路径/重定向/包装器/内联代码边界。
 - `test_devices.py`：设备簿加密、表单校验、审计事件。
 - `test_mode_guards.py`：模式1 上传拦截、模式2 上传路径与 fail-closed、list 不被长命令阻塞。
+- `test_hardening.py`：1.4.2 策略绕过回归、sudo 提示正则、MCP 通知/协议版本、DPAPI 失败不降级。
 
 ## 手动测试（需要一台真实 Linux 设备）
 
