@@ -37,7 +37,11 @@ $actual = (& $exe --version) -join ""
 if ($LASTEXITCODE -ne 0 -or $actual -notmatch [regex]::Escape($version)) {
     throw "rsh.exe 版本校验失败：$actual（期望 $version）"
 }
-Write-Host "rsh.exe 版本校验通过：$actual"
+$guiExe = Join-Path $here "build\pyi\rsh-gui.exe"
+if (-not (Test-Path -LiteralPath $guiExe)) {
+    throw "缺少 rsh-gui.exe（GUI 启动器）"
+}
+Write-Host "rsh.exe 版本校验通过：$actual；rsh-gui.exe 已生成"
 
 if ($Sign) {
     Step "签名 rsh.exe"

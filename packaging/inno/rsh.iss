@@ -3,7 +3,7 @@
 ; Requires Inno Setup 6 (ISCC.exe).
 
 #ifndef Version
-  #define Version "1.4.2"
+  #define Version "1.4.3"
 #endif
 
 [Setup]
@@ -42,6 +42,7 @@ Name: "addtopath"; Description: "将 rsh 加入用户 PATH（推荐，智能体�
 
 [Files]
 Source: "..\build\pyi\rsh.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\pyi\rsh-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "path-add.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "path-remove.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "stop-old-daemon.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
@@ -62,12 +63,12 @@ Source: "..\..\说明.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Type: filesandordirs; Name: "{autoprograms}\rsh 远程 SSH"
 
 [Icons]
-Name: "{group}\rsh 启动器"; Filename: "{app}\rsh.exe"; Parameters: "gui"; WorkingDir: "{app}"
+Name: "{group}\rsh 启动器"; Filename: "{app}\rsh-gui.exe"; WorkingDir: "{app}"
 Name: "{group}\卸载 rsh"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\rsh 启动器"; Filename: "{app}\rsh.exe"; Parameters: "gui"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\rsh 启动器"; Filename: "{app}\rsh-gui.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\rsh.exe"; Parameters: "gui"; Description: "启动 rsh 启动器"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\rsh-gui.exe"; Description: "启动 rsh 启动器"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: files; Name: "{app}\rsh.cmd"
@@ -84,9 +85,9 @@ end;
 procedure CreateWrappers();
 begin
   CreateWrapper('rsh.cmd', '@echo off' + #13#10 + '"%~dp0rsh.exe" %*' + #13#10);
-  CreateWrapper('rsh-gui.cmd', '@echo off' + #13#10 + 'start "" "%~dp0rsh.exe" gui' + #13#10);
+  CreateWrapper('rsh-gui.cmd', '@echo off' + #13#10 + 'start "" "%~dp0rsh-gui.exe"' + #13#10);
   CreateWrapper('rsh_mcp.cmd', '@echo off' + #13#10 + '"%~dp0rsh.exe" mcp %*' + #13#10);
-  CreateWrapper('启动rsh.cmd', '@echo off' + #13#10 + 'start "" "%~dp0rsh.exe" gui' + #13#10);
+  CreateWrapper('启动rsh.cmd', '@echo off' + #13#10 + 'start "" "%~dp0rsh-gui.exe"' + #13#10);
 end;
 
 function RunPowerShellScript(const ScriptName, Args: string): Boolean;

@@ -6,7 +6,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.4.2**（见 [`CHANGELOG.md`](CHANGELOG.md)）
+当前版本：**1.4.3**（见 [`CHANGELOG.md`](CHANGELOG.md)）
 
 ---
 
@@ -118,7 +118,7 @@ pwsh -File scripts\run_tests.ps1
 ## 版本管理
 
 - 语义化版本：`MAJOR.MINOR.PATCH`，版本号唯一来源是 `scripts/agent_ssh/__init__.py`；
-- 每个版本对应一个 annotated tag（如 `v1.4.2`）和 `CHANGELOG.md` 条目；
+- 每个版本对应一个 annotated tag（如 `v1.4.3`）和 `CHANGELOG.md` 条目；
 - 构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`、`*.exe`、`*.zip`）不进 Git。
 
 ## 许可证

@@ -2,6 +2,16 @@
 
 本文件记录用户可见的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.3] - 2026-12-23
+
+修复双击 GUI 启动器时出现空白终端窗口的问题。
+
+### Fixed
+
+- **GUI 启动不再弹终端**：新增 windowed（GUI 子系统）入口 `rsh-gui.exe`，桌面/开始菜单快捷方式、「启动rsh.cmd」和 `rsh-gui.cmd` 改为启动它；双击打开图形启动器时不再先创建/闪出一个空白控制台。`rsh.exe` 保持控制台子系统，CLI、`rsh mcp` 和 `doctor` 不受影响。
+- **`rsh.exe gui` 的隐藏逻辑**：以正确的 `HWND` 原型调用 `GetConsoleWindow`/`ShowWindow`，并在当前进程独占控制台时调用 `FreeConsole` 结束控制台会话（Windows 11 默认 Windows Terminal / ConPTY 下仅 `ShowWindow` 无法隐藏终端窗口）；从已有终端启动时仍不会关掉用户终端。
+- 构建脚本 `build.ps1` 同时产出 `rsh.exe` 与 `rsh-gui.exe`，Inno 安装包同时安装两者并更新快捷方式与包装脚本。
+
 ## [1.4.2] - 2026-12-16
 
 安全加固版本：修复审查发现的模式1/2 策略绕过、sudo 提示误判与密码喂入范围、GUI 不安全默认值，以及升级/卸载不停旧进程的问题。

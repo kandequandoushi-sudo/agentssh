@@ -628,12 +628,25 @@ def main() -> int:
     try:
         root = tk.Tk()
     except Exception as exc:  # no Tk at all → fall back to the console launcher
-        print("无法启动图形界面（%s），改用命令行启动器。" % exc)
+        try:
+            print("无法启动图形界面（%s），改用命令行启动器。" % exc)
+        except Exception:
+            pass
         if os.name == "nt":
             try:
-                hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+                from ctypes import wintypes
+
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                get_hwnd = kernel32.GetConsoleWindow
+                get_hwnd.argtypes = []
+                get_hwnd.restype = wintypes.HWND
+                show = user32.ShowWindow
+                show.argtypes = [wintypes.HWND, ctypes.c_int]
+                show.restype = wintypes.BOOL
+                hwnd = get_hwnd()
                 if hwnd:
-                    ctypes.windll.user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                    show(hwnd, 5)  # SW_SHOW
             except Exception:
                 pass
         from .launcher import main as console_main

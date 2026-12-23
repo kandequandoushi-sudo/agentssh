@@ -95,9 +95,30 @@ $exe = Join-Path $build "pyi\rsh.exe"
 if (-not (Test-Path -LiteralPath $exe)) { throw "没有生成 rsh.exe" }
 Write-Host ("rsh.exe 大小：{0:N1} MB" -f ((Get-Item -LiteralPath $exe).Length / 1MB))
 
+Step "打包 rsh-gui.exe（windowed GUI 启动器，不创建控制台）"
+$pyiGuiArgs = @(
+    "-m", "PyInstaller",
+    "--noconfirm", "--clean", "--onefile", "--windowed",
+    "--name", "rsh-gui",
+    "--paths", (Join-Path $repo "scripts"),
+    "--collect-submodules", "agent_ssh",
+    "--collect-submodules", "paramiko",
+    "--hidden-import", "cryptography",
+    "--hidden-import", "tkinter",
+    "--distpath", (Join-Path $build "pyi"),
+    "--workpath", (Join-Path $build "work\rsh-gui"),
+    "--specpath", (Join-Path $build "spec"),
+    (Join-Path $repo "scripts\rsh_app.py")
+)
+& $vpy @pyiGuiArgs
+if ($LASTEXITCODE -ne 0) { throw "rsh-gui.exe 打包失败" }
+$guiExe = Join-Path $build "pyi\rsh-gui.exe"
+if (-not (Test-Path -LiteralPath $guiExe)) { throw "没有生成 rsh-gui.exe" }
+Write-Host ("rsh-gui.exe 大小：{0:N1} MB" -f ((Get-Item -LiteralPath $guiExe).Length / 1MB))
+
 if ($ExeOnly) {
     Write-Host ""
-    Write-Host ("完成（仅 rsh.exe）：{0}" -f $exe) -ForegroundColor Green
+    Write-Host ("完成（仅 rsh.exe / rsh-gui.exe）：{0}" -f $exe) -ForegroundColor Green
     return
 }
 
@@ -107,6 +128,7 @@ if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Recurs
 New-Item -ItemType Directory -Force -Path (Join-Path $payload "bin"), (Join-Path $payload "docs") | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $payload "bin\rsh.exe")
+Copy-Item -LiteralPath $guiExe -Destination (Join-Path $payload "bin\rsh-gui.exe")
 [System.IO.File]::WriteAllText((Join-Path $payload "version.txt"), $Version, (New-Object System.Text.UTF8Encoding($false)))
 
 foreach ($doc in @("README.md", "README.txt", "SECURITY.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "LICENSE", "SOURCE.txt", "AGENT_USAGE.md", "AGENT_GUIDE.md", "说明.md")) {
