@@ -4,7 +4,7 @@
 > 只需要读本文件，按顺序照着做即可；`说明.md` 是给人看的背景资料，不用读。
 > **如果本机已经装过 rsh（`Get-Command rsh` 能找到，或 `%ProgramFiles%\rsh\rsh.exe`（旧版为 `%LOCALAPPDATA%\Programs\rsh\rsh.exe`）、`%USERPROFILE%\.rsh\bin\rsh.cmd` 存在），不要重装，改读 `AGENT_USAGE.md` 直接用。**
 >
-> **优先用标准安装包（1.4.1 起为 GPLv3 开源）**：双击仓库根目录下的 `Releases\<版本>\rsh-setup-<版本>.exe`，由用户自己阅读并接受 GPLv3 许可证、选择安装目录。安装包已自带 Python 与 paramiko，**不需要本机 Python，也不要再用 `install.ps1` 覆盖**。智能体不能替用户点“我接受协议”。
+> **优先用标准安装包（1.4.1 起为 GPLv3 开源）**：双击仓库根目录下的 `Releases\<版本>\rsh-setup-<版本>.exe`，由用户自己阅读并接受 GPLv3 许可证、选择安装目录。安装包已自带 Python 与 paramiko，**不需要本机 Python，也不要再用 `setup\install.ps1` 覆盖**。智能体不能替用户点“我接受协议”。
 
 **一句话原理**：用户双击桌面「rsh 启动器」拉起一个前台守护进程，选择已保存设备或输入设备 IP/密码并选择权限模式；之后你每次只要跑一条本机命令（`rsh exec`），就能在远端执行命令并拿到 JSON 结果。远端会话是持久交互式 shell，`cd`、`export`、后台任务在多次调用之间都保留。**关闭启动器窗口 = 断开 SSH 并停止服务；默认密码不写盘（用户可选加密保存设备），且窗口会实时打印你的每条命令。**
 
@@ -17,14 +17,15 @@
 ```
 <仓库根目录>/
   README.md          ← 项目说明
-  LICENSE / SOURCE.txt ← GPLv3 许可证与对应源码地址
-  启动rsh.cmd        ← 用户双击入口（仅源码布局；安装包版在安装目录与开始菜单）
-  install.ps1        ← 源码安装（仅当没有安装包时使用）
-  uninstall.ps1      ← 源码安装的卸载/还原
+  LICENSE            ← GPLv3 许可证
+  setup/
+    启动rsh.cmd      ← 用户双击入口（仅源码布局；安装包版在安装目录与开始菜单）
+    install.ps1      ← 源码安装（仅当没有安装包时使用）
+    uninstall.ps1    ← 源码安装的卸载/还原
   docs/
     AGENT_GUIDE.md   ← 本文件（智能体安装+使用说明）
     AGENT_USAGE.md   ← 已装好机器用的使用说明
-    说明.md / SECURITY.md / CHANGELOG.md / README.txt / THIRD_PARTY_NOTICES.md
+    说明.md / SECURITY.md / CHANGELOG.md / README.txt / THIRD_PARTY_NOTICES.md / SOURCE.txt
   Releases/<版本>/   ← 预构建安装包 rsh-setup-<版本>.exe（若仓库/发布页提供）
   packaging/
     build-inno.ps1   ← 正式发布：PyInstaller + Inno Setup（inno/rsh.iss 向导定义）
@@ -47,7 +48,7 @@
 cd C:\agentssh
 
 # 1) 安装（Python 用系统里 3.9+ 的解释器路径，见第 3 节）
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Python "C:\Users\<你>\AppData\Local\Programs\Python\Python314\python.exe"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\install.ps1 -Python "C:\Users\<你>\AppData\Local\Programs\Python\Python314\python.exe"
 
 # 2) 自检（python/paramiko/app_home 应 OK；daemon 未运行是正常的，等用户拉起）
 rsh doctor --host <IP>
@@ -80,7 +81,7 @@ py -3 --version
 
 ```powershell
 cd <安装包目录>
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Python "<python.exe 的绝对路径>"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\install.ps1 -Python "<python.exe 的绝对路径>"
 ```
 
 也可以不带 `-Python`，脚本会自动找 `python` / `py -3`。
@@ -261,7 +262,7 @@ rsh exec "<命令>"
 - `daemon start` / `daemon restart` / `rsh mode` / `rsh open` 已停用，只返回引导提示。
 - 日志在 `%USERPROFILE%\.rsh\daemon.log`；**不要手动改/删** `.rsh` 下的文件，除非用户明确要求。
 - 守护进程监听 `127.0.0.1` 随机端口，token 在 `daemon.json`（Windows `icacls` 仅当前用户 / POSIX 0600）；不需要也不能从外部连。
-- 卸载（用户要求时）：标准安装包版在“设置 → 应用”里卸载 rsh（或开始菜单「卸载 rsh」）；源码安装运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1`。
+- 卸载（用户要求时）：标准安装包版在“设置 → 应用”里卸载 rsh（或开始菜单「卸载 rsh」）；源码安装运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\uninstall.ps1`。
 
 ---
 
@@ -286,7 +287,7 @@ rsh exec "<命令>"
 
 ## 12. Linux / macOS 手动安装（不在 Windows 时）
 
-没有 install.ps1 也能用，只需 Python 3.9+ 和网络：
+没有 setup\install.ps1 也能用，只需 Python 3.9+ 和网络：
 
 ```bash
 python3 -m venv ~/.rsh/venv

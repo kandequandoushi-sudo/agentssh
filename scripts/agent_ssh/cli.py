@@ -369,7 +369,7 @@ def cmd_doctor(args) -> int:
 
         add("paramiko", True, paramiko.__version__)
     except Exception as exc:
-        add("paramiko", False, "未安装：%s（运行 install.ps1）" % exc)
+        add("paramiko", False, "未安装：%s（运行 setup\\install.ps1）" % exc)
     add("app_home", os.path.isdir(util.app_home()), util.app_home())
     running = daemon_running()
     state = util.read_json(util.state_path(), {}) or {}

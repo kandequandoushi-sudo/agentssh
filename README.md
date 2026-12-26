@@ -62,10 +62,10 @@ pwsh -File packaging\build-inno.ps1
 
 ```powershell
 cd D:\path\to\agentssh-1.0.0
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\install.ps1
 ```
 
-要求 Windows + Python 3.9+。`packaging\wheels` 里的离线依赖只适配 **CPython 3.14**，其他版本安装时会回退到 PyPI（需要联网）。源码安装固定装到 `%USERPROFILE%\.rsh`。
+也可以直接双击 `setup\启动rsh.cmd`（未安装时会自动调用 `setup\install.ps1`）。要求 Windows + Python 3.9+。`packaging\wheels` 里的离线依赖只适配 **CPython 3.14**，其他版本安装时会回退到 PyPI（需要联网）。源码安装固定装到 `%USERPROFILE%\.rsh`。
 
 ### 使用
 

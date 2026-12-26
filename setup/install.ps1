@@ -8,7 +8,7 @@
     * creates an isolated virtualenv in %USERPROFILE%\.rsh\venv
     * installs paramiko from packaging\wheels (offline) or PyPI (fallback)
     * writes rsh.cmd / rsh_mcp.cmd into %USERPROFILE%\.rsh\bin
-    * appends that bin directory to the *user* PATH (undo: uninstall.ps1)
+    * appends that bin directory to the *user* PATH (undo: setup\uninstall.ps1)
 
 .PARAMETER Python
     Python 3.9+ interpreter to build the venv from (default: python / py -3).
@@ -17,7 +17,7 @@
     Do not modify the user PATH; just print how to call rsh.
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\install.ps1
+    powershell -ExecutionPolicy Bypass -File .\setup\install.ps1
 #>
 [CmdletBinding()]
 param(
@@ -30,7 +30,7 @@ $ErrorActionPreference = "Stop"
 function Write-Step([string]$Text) { Write-Host "[rsh] $Text" -ForegroundColor Cyan }
 function Fail([string]$Text) { Write-Host "[rsh] 错误：$Text" -ForegroundColor Red; exit 1 }
 
-$Root    = $PSScriptRoot
+$Root    = Split-Path -Parent $PSScriptRoot
 $HomeDir = Join-Path $env:USERPROFILE ".rsh"
 $AppDir  = Join-Path $HomeDir "app"
 $VenvDir = Join-Path $HomeDir "venv"
@@ -203,10 +203,10 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host ""
 Write-Host "安装完成。使用方式：" -ForegroundColor Green
-Write-Host "  1) 双击「启动rsh.cmd」（项目目录或 $BinDir），选择已保存设备或输入设备 IP/密码并选择权限模式"
+Write-Host "  1) 双击「setup\启动rsh.cmd」或「$BinDir\启动rsh.cmd」，选择已保存设备或输入设备 IP/密码并选择权限模式"
 Write-Host "     也可以在自己的终端运行：rsh start"
 Write-Host "  2) 保持启动器窗口打开，智能体即可执行：rsh exec `"uname -a`""
 Write-Host "  3) 关闭启动器窗口 = 断开 SSH 并停止服务（窗口会实时显示智能体执行的每条命令）"
 Write-Host "     密码默认不写盘；连上后可选择“保存设备”，只存 Windows DPAPI 加密的密文"
 Write-Host ""
-Write-Host "卸载：powershell -ExecutionPolicy Bypass -File .\uninstall.ps1"
+Write-Host "卸载：powershell -ExecutionPolicy Bypass -File .\setup\uninstall.ps1"

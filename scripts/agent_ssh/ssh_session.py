@@ -195,7 +195,7 @@ class ShellSession:
             raise SessionError(
                 "缺少 paramiko 依赖，无法建立 SSH 会话",
                 "DEPENDENCY_MISSING",
-                "运行安装脚本 install.ps1（离线 wheels 已附带），或 pip install paramiko",
+                "运行安装脚本 setup\\install.ps1（离线 wheels 已附带），或 pip install paramiko",
             )
         self.name = name
         self.host = host

@@ -6,7 +6,7 @@
 
 ### Changed
 
-- **仓库目录整理**：`说明.md`、`AGENT_GUIDE.md`、`AGENT_USAGE.md`、`CHANGELOG.md`、`SECURITY.md`、`THIRD_PARTY_NOTICES.md`、`README.txt`、`SOURCE.txt` 统一移入 `docs/`；离线 wheels 从 `dist/wheels/` 移到 `packaging/wheels/`；根目录遗留的 `rsh-setup-1.3.0.exe` 归档到 `Releases/1.3.0/` 并补齐 `SHA256SUMS.txt`。安装器、源码安装脚本和打包脚本的引用已同步更新，功能不变。
+- **仓库目录整理**：`说明.md`、`AGENT_GUIDE.md`、`AGENT_USAGE.md`、`CHANGELOG.md`、`SECURITY.md`、`THIRD_PARTY_NOTICES.md`、`README.txt`、`SOURCE.txt` 统一移入 `docs/`；离线 wheels 从 `dist/wheels/` 移到 `packaging/wheels/`；`启动rsh.cmd`、`install.ps1`、`uninstall.ps1` 移入 `setup/`；根目录遗留的 `rsh-setup-1.3.0.exe` 归档到 `Releases/1.3.0/` 并补齐 `SHA256SUMS.txt`。安装器、源码安装脚本和打包脚本的引用已同步更新，功能不变。
 
 ## [1.4.10] - 2026-12-26
 
