@@ -6,8 +6,9 @@ background thread of this process and every agent request is printed live in
 the audit panel.  Closing the window disconnects SSH and stops the daemon.
 
 The window paints the wallpaper with a frosted-glass layout; the default
-wallpaper is bundled in ``agent_ssh/assets`` and the user can pick their own
-from the header (stored in ``%USERPROFILE%\\.rsh\\ui.json`` + wallpapers/).
+wallpaper is bundled in ``agent_ssh/assets`` and the "⚙ 设置" page lets the user
+change it (stored in ``%USERPROFILE%\\.rsh\\ui.json`` + wallpapers/) and copy
+the ready-to-use prompt for an agent, alongside a short usage guide.
 
 The console launcher (``rsh start --console``) is kept as a fallback.
 """
@@ -64,6 +65,21 @@ MODE_BADGE = {
     3: ("#E2F5EF", "#117A69"),
     4: ("#FCEBEC", "#AE444B"),
 }
+
+AGENT_PROMPT = (
+    "本机已安装 rsh（远程 SSH 执行器），请直接使用，不要重新安装。\n"
+    "1. 先运行 `rsh list` 查看当前会话；如果提示找不到 rsh，可用完整路径："
+    "C:\\Program Files\\rsh\\rsh.cmd。\n"
+    "2. 如果返回 DAEMON_NOT_RUNNING（或没有会话），说明我还没在启动器里连接设备："
+    "请提醒我双击「rsh 启动器」，输入 IP、用户名、密码，选好权限模式后点「连接」，"
+    "并保持窗口打开。\n"
+    "3. 连接就绪后，用 `rsh exec \"命令\"` 在远端持久会话中执行命令"
+    "（默认 JSON 输出，判断 ok==true 且 exit_code==0）；"
+    "传文件用 `rsh put 本地 远端`，下载用 `rsh get 远端 本地`。\n"
+    "4. 会话由我在启动器里创建：你不能自行启动守护进程、切换权限模式或读取密码；"
+    "遇到 USER_LAUNCH_REQUIRED / POLICY_DENIED 请提示我在启动器里处理；"
+    "遇到 SUDO_PASSWORD_REQUIRED 请让我在自己的终端运行 `rsh unlock --ask-pass` 后重试。"
+)
 
 # -- small pure helpers ------------------------------------------------------
 def _asset_path(rel: str) -> str:
@@ -263,6 +279,8 @@ class LauncherApp:
         self._bg_photo: Optional["ImageTk.PhotoImage"] = None
         self._toast_msg: Optional[str] = None
         self._toast_serial = 0
+        self._view = "main"
+        self._settings_preview_photo: Optional["ImageTk.PhotoImage"] = None
         self._entry_windows: Dict[str, int] = {}
         self.entries: Dict[str, tk.Entry] = {}
         self._log_window: int = 0
@@ -461,8 +479,44 @@ class LauncherApp:
 
     def _bind_events(self) -> None:
         self.root.bind("<Return>", lambda _e: self.on_connect())
+        self.root.bind("<Escape>", lambda _e: self._on_escape())
         self.canvas.bind("<Configure>", self._on_configure)
         self.canvas.bind("<MouseWheel>", self._on_mousewheel)
+
+    def _on_escape(self) -> None:
+        if self._view == "settings":
+            self.close_settings()
+
+    def open_settings(self) -> None:
+        if self._view == "settings":
+            return
+        self._view = "settings"
+        self.focus_key = None
+        try:
+            self.canvas.focus_set()
+        except Exception:
+            pass
+        self._render_background()
+        self._redraw_ui()
+        self._position_widgets()
+
+    def close_settings(self) -> None:
+        if self._view != "settings":
+            return
+        self._view = "main"
+        self._render_background()
+        self._redraw_ui()
+        self._position_widgets()
+
+    def copy_agent_prompt(self) -> None:
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(AGENT_PROMPT)
+            self.root.update()
+        except Exception as exc:
+            messagebox.showerror("复制失败", "无法写入剪贴板：%s" % exc)
+            return
+        self._show_toast("已复制提示词，发给智能体即可")
 
     def _sync_root_entry(self) -> None:
         if not hasattr(self, "entries"):
@@ -614,6 +668,28 @@ class LauncherApp:
         x1, y1, x2, y2 = self._layout["log"]
         return (x1 + 14, y1 + 64, x2 - 14, y2 - 12)
 
+    def _settings_rects(
+        self,
+    ) -> Tuple[Tuple[float, float, float, float],
+               Tuple[float, float, float, float],
+               Tuple[float, float, float, float]]:
+        """Centered settings panel geometry (left wallpaper card, right help card)."""
+        assert self._layout is not None
+        w = int(self._layout["w"])
+        h = int(self._layout["h"])
+        margin = self._layout["margin"]
+        avail_w = max(600, w - 2 * margin)
+        cw = min(1220, avail_w)
+        cx = (w - cw) / 2.0
+        top = 78
+        avail_h = h - top - margin
+        ch = min(640, avail_h)
+        cy = top + max(0.0, (avail_h - ch) / 2.0)
+        left_w = max(320, min(390, int(cw * 0.30)))
+        left = (cx, cy, cx + left_w, cy + ch)
+        help_rect = (cx + left_w + 14, cy, cx + cw, cy + ch)
+        return left, help_rect, (cx, cy, cx + cw, cy + ch)
+
     # -- resize / full redraw ----------------------------------------------
     def _on_configure(self, event: tk.Event) -> None:
         if event.widget is not self.canvas:
@@ -718,13 +794,22 @@ class LauncherApp:
         border_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         bd = ImageDraw.Draw(border_layer)
         s = self._scale
+        if self._view == "settings":
+            base = ImageEnhance.Brightness(base).enhance(0.78)
         radius = max(8, int(round(20 * s)))
         pad = max(8, int(round(18 * s)))
         shadow_dy = max(2, int(round(5 * s)))
         shadow_blur = max(4, int(round(10 * s)))
         glass_blur = max(4, int(round(11 * s)))
-        for key, style in (("left", "light"), ("form", "light"), ("log", "dark")):
-            rx1, ry1, rx2, ry2 = self._layout[key]
+        if self._view == "settings":
+            s_left, s_help, _ = self._settings_rects()
+            panels = ((s_left, "light"), (s_help, "light"))
+        else:
+            panels = ((self._layout["left"], "light"),
+                      (self._layout["form"], "light"),
+                      (self._layout["log"], "dark"))
+        for panel_rect, style in panels:
+            rx1, ry1, rx2, ry2 = panel_rect
             x1, y1 = max(0, int(round(rx1 * s))), max(0, int(round(ry1 * s)))
             x2, y2 = min(w, int(round(rx2 * s))), min(h, int(round(ry2 * s)))
             pw, ph = x2 - x1, y2 - y1
@@ -773,11 +858,16 @@ class LauncherApp:
                 int(24 - 12 * t), int(70 - 30 * t), int(66 - 28 * t))
             self.canvas.create_rectangle(0, y1, w, y2, fill=col, outline="",
                                          tags=("bg",))
-        for key, fill, outline in (
-                ("left", "#F7FCFA", "#FFFFFF"),
-                ("form", "#F7FCFA", "#FFFFFF"),
-                ("log", "#0D2829", "#35605C")):
-            x1, y1, x2, y2 = self._layout[key]
+        if self._view == "settings":
+            s_left, s_help, _ = self._settings_rects()
+            panel_defs = ((s_left, "#F7FCFA", "#FFFFFF"),
+                          (s_help, "#F7FCFA", "#FFFFFF"))
+        else:
+            panel_defs = ((self._layout["left"], "#F7FCFA", "#FFFFFF"),
+                          (self._layout["form"], "#F7FCFA", "#FFFFFF"),
+                          (self._layout["log"], "#0D2829", "#35605C"))
+        for panel_rect, fill, outline in panel_defs:
+            x1, y1, x2, y2 = panel_rect
             _round_rect(self.canvas, x1, y1, x2, y2, 20, fill=fill,
                         outline=outline, width=1, tags=("bg",))
         self.canvas.tag_lower("bg")
@@ -789,10 +879,13 @@ class LauncherApp:
         self.canvas.configure(cursor="")
         self.canvas.delete("ui")
         self._seq = 0
-        self._draw_header()
-        self._draw_device_panel()
-        self._draw_form_panel()
-        self._draw_log_frame()
+        if self._view == "settings":
+            self._draw_settings()
+        else:
+            self._draw_header()
+            self._draw_device_panel()
+            self._draw_form_panel()
+            self._draw_log_frame()
         self._draw_toast()
 
     def _draw_header(self) -> None:
@@ -816,22 +909,203 @@ class LauncherApp:
                            font=(FONT, 8), tags=("ui",))
 
         right = self._layout["w"] - margin
-        ver_rect = (right - 62, 18, right, 48)
-        reset_rect = (ver_rect[0] - 10 - 84, 18, ver_rect[0] - 10, 48)
-        choose_rect = (reset_rect[0] - 8 - 92, 18, reset_rect[0] - 8, 48)
-        self._draw_button(*choose_rect, label="更换壁纸",
-                          command=self.choose_wallpaper, kind="glass_dark",
-                          radius=13, font=(FONT, 9))
-        self._draw_button(*reset_rect, label="恢复默认",
-                          command=self.reset_wallpaper,
-                          kind="glass_gold" if self._wallpaper_custom else "glass_dark",
-                          radius=13, font=(FONT, 9))
+        gear_rect = (right - 112, 18, right, 48)
+        self._draw_button(*gear_rect, label="⚙ 设置",
+                          command=self.open_settings, kind="glass_dark",
+                          radius=13, font=(FONT, 9, "bold"))
+
+    def _make_settings_preview(self, rect: Tuple[float, float, float, float]) -> Optional["ImageTk.PhotoImage"]:
+        if not _PIL_OK or self._wallpaper_pil is None:
+            return None
+        s = self._scale
+        pw = max(20, int(round((rect[2] - rect[0]) * s)))
+        ph = max(20, int(round((rect[3] - rect[1]) * s)))
+        try:
+            base = ImageOps.fit(self._wallpaper_pil, (pw, ph),
+                                method=Image.LANCZOS, centering=(0.5, 0.44))
+            base = base.convert("RGBA")
+            radius = max(4, int(round(15 * s)))
+            preview = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+            preview.paste(base, (0, 0), _rounded_mask((pw, ph), radius))
+            ImageDraw.Draw(preview).rounded_rectangle(
+                (0, 0, pw - 1, ph - 1), radius=radius,
+                outline=(255, 255, 255, 170),
+                width=max(1, int(round(1.5 * s))))
+            return ImageTk.PhotoImage(preview, master=self.root)
+        except Exception:
+            return None
+
+    def _draw_settings(self) -> None:
+        assert self._layout is not None
+        canvas = self.canvas
+        left, help_rect, content = self._settings_rects()
+        cx, _cy, cx2, _cy2 = content
+
+        self._draw_button(cx, 16, cx + 96, 50, label="← 返回",
+                          command=self.close_settings, kind="glass_dark",
+                          radius=13, font=(FONT, 9, "bold"))
+        tx = cx + 116
+        canvas.create_text(tx + 1, 25, text="设置", anchor="w", fill="#082322",
+                           font=(FONT, 15, "bold"), tags=("ui",))
+        canvas.create_text(tx, 24, text="设置", anchor="w", fill="#FFFFFF",
+                           font=(FONT, 15, "bold"), tags=("ui",))
+        subtitle = "壁纸 · 使用说明 · 智能体提示词"
+        canvas.create_text(tx + 1, 48, text=subtitle, anchor="w", fill="#082322",
+                           font=(FONT, 8), tags=("ui",))
+        canvas.create_text(tx, 47, text=subtitle, anchor="w", fill="#D9EEE8",
+                           font=(FONT, 8), tags=("ui",))
+
+        ver_rect = (cx2 - 66, 18, cx2, 48)
         _round_rect(canvas, *ver_rect, 13, fill="#F7FCFA", outline="#C4E6DD",
                     width=1, tags=("ui",))
         canvas.create_text((ver_rect[0] + ver_rect[2]) / 2,
                            (ver_rect[1] + ver_rect[3]) / 2,
                            text="v%s" % __version__, fill="#127566",
                            font=(FONT, 8, "bold"), tags=("ui",))
+
+        self._draw_settings_wallpaper(left)
+        self._draw_settings_help(help_rect)
+
+    def _draw_settings_wallpaper(self, rect: Tuple[float, float, float, float]) -> None:
+        canvas = self.canvas
+        lx1, ly1, lx2, ly2 = rect
+        pad = 24
+        avail = lx2 - lx1 - pad * 2
+        preview_h = max(130, int(avail * 0.56))
+        block_h = preview_h + 236
+        start_y = ly1 + max(24, (ly2 - ly1 - block_h) / 2 - 6)
+        canvas.create_text(lx1 + pad, start_y + 16, text="壁纸", anchor="w",
+                           fill=INK, font=(FONT, 13, "bold"), tags=("ui",))
+        canvas.create_text(lx1 + pad, start_y + 42,
+                           text="选择一张喜欢的图片作为启动器背景", anchor="w",
+                           fill=MUTED, font=(FONT, 9), tags=("ui",))
+
+        px1, py1 = lx1 + pad, start_y + 62
+        px2, py2 = lx2 - pad, py1 + preview_h
+        _round_rect(canvas, px1, py1, px2, py2, 16, fill="#123F3C",
+                    outline="#C9E6DD", width=1, tags=("ui",))
+        photo = self._make_settings_preview((px1, py1, px2, py2))
+        if photo is not None:
+            self._settings_preview_photo = photo
+            canvas.create_image(px1, py1, anchor="nw", image=photo,
+                                tags=("ui",))
+        else:
+            canvas.create_text((px1 + px2) / 2, (py1 + py2) / 2,
+                               text="壁纸预览", fill="#D9EEE8",
+                               font=(FONT, 10, "bold"), tags=("ui",))
+
+        status_y = py2 + 26
+        dot_color = GOLD if self._wallpaper_custom else ACCENT
+        canvas.create_oval(lx1 + pad + 1, status_y - 4,
+                           lx1 + pad + 9, status_y + 4, fill=dot_color,
+                           outline="", tags=("ui",))
+        status = "当前：自定义壁纸" if self._wallpaper_custom else "当前：内置默认壁纸"
+        canvas.create_text(lx1 + pad + 18, status_y, text=status, anchor="w",
+                           fill=INK, font=(FONT, 9, "bold"), tags=("ui",))
+
+        btn_y1 = status_y + 20
+        btn_y2 = btn_y1 + 42
+        choose_w = int((avail - 10) * 0.58)
+        self._draw_button(lx1 + pad, btn_y1, lx1 + pad + choose_w, btn_y2,
+                          label="更换壁纸…", command=self.choose_wallpaper,
+                          kind="primary", radius=12, font=(FONT, 9, "bold"))
+        self._draw_button(lx1 + pad + choose_w + 10, btn_y1, px2, btn_y2,
+                          label="恢复默认", command=self.reset_wallpaper,
+                          kind="secondary", enabled=self._wallpaper_custom,
+                          radius=12, font=(FONT, 9))
+
+        hint = ("支持 JPG / PNG / WebP / BMP / GIF\n"
+                "自动裁剪铺满窗口，设置保存在本机\n"
+                "下次打开启动器自动沿用")
+        canvas.create_text(lx1 + pad, btn_y2 + 26, text=hint, anchor="nw",
+                           fill=MUTED, font=(FONT, 8), width=avail,
+                           tags=("ui",))
+
+    def _draw_settings_help(self, rect: Tuple[float, float, float, float]) -> None:
+        canvas = self.canvas
+        rx1, ry1, rx2, ry2 = rect
+        pad = 26
+        avail = rx2 - rx1 - pad * 2
+        canvas.create_text(rx1 + pad, ry1 + 32, text="使用说明", anchor="w",
+                           fill=INK, font=(FONT, 13, "bold"), tags=("ui",))
+
+        steps = [
+            ("选择设备", "在左侧点选已保存设备，或在右侧填写 IP / 用户名 / 密码。"),
+            ("选择权限", "按需要选择模式：1 只读 / 2 工作目录 / 3 受控 / 4 完全，确认后点「连接」。"),
+            ("保持窗口", "连接后不要关闭窗口：智能体的每条命令都会实时显示在左下角「智能体活动」。"),
+            ("断开连接", "点「断开并停止」或关闭窗口，即断开 SSH 并停止守护进程。"),
+        ]
+        cur = ry1 + 60
+        for idx, (title, detail) in enumerate(steps, 1):
+            canvas.create_oval(rx1 + pad, cur, rx1 + pad + 20, cur + 20,
+                               fill=ACCENT_SOFT, outline="#BBDCD2", width=1,
+                               tags=("ui",))
+            canvas.create_text(rx1 + pad + 10, cur + 10, text=str(idx),
+                               fill="#127566", font=(FONT, 8, "bold"),
+                               tags=("ui",))
+            canvas.create_text(rx1 + pad + 30, cur, text=title, anchor="nw",
+                               fill=INK, font=(FONT, 9, "bold"), tags=("ui",))
+            canvas.create_text(rx1 + pad + 30, cur + 21, text=detail, anchor="nw",
+                               fill=MUTED, font=(FONT, 9), width=avail - 34,
+                               tags=("ui",))
+            cur += 46
+
+        heading_y = cur + 14
+        canvas.create_text(rx1 + pad, heading_y, text="给智能体的提示词",
+                           anchor="w", fill=INK, font=(FONT, 11, "bold"),
+                           tags=("ui",))
+        canvas.create_text(rx2 - pad, heading_y, text="复制后直接发给智能体",
+                           anchor="e", fill=MUTED, font=(FONT, 8),
+                           tags=("ui",))
+
+        box_y1 = heading_y + 24
+        box_w = avail
+        tip_y2 = ry2 - pad
+        tip_y1 = tip_y2 - 62
+        max_box_y2 = tip_y1 - 62  # leave room for the copy row above mode tips
+
+        text_id = canvas.create_text(
+            rx1 + pad + 18, box_y1 + 16, text=AGENT_PROMPT, anchor="nw",
+            fill="#D8F0EA", font=(FONT, 9), width=box_w - 36, tags=("ui",))
+        bbox = canvas.bbox(text_id)
+        text_h = ((bbox[3] - bbox[1]) / self._scale) if bbox else 110.0
+        box_h = max(88.0, min(float(max_box_y2 - box_y1), text_h + 36.0))
+        box_id = _round_rect(canvas, rx1 + pad, box_y1, rx2 - pad,
+                             box_y1 + box_h, 14, fill="#0A2223",
+                             outline="#1F4A47", width=1, tags=("ui",))
+        canvas.tag_lower(box_id, text_id)
+
+        btn_h = 36
+        btn_y1 = box_y1 + box_h + 12
+        btn_y2 = btn_y1 + btn_h
+        btn_w = 132
+        self._draw_button(rx2 - pad - btn_w, btn_y1, rx2 - pad, btn_y2,
+                          label="复制提示词", command=self.copy_agent_prompt,
+                          kind="primary", radius=12, font=(FONT, 9, "bold"))
+        canvas.create_text(rx1 + pad, (btn_y1 + btn_y2) / 2,
+                           text=self._elide_px(
+                               "发给能执行本机命令的智能体（豆包 / DSH / 千问等）",
+                               (FONT, 8), avail - btn_w - 18),
+                           anchor="w", fill=MUTED, font=(FONT, 8),
+                           tags=("ui",))
+
+        modes = [
+            ("1 只读", "只能查看，不能修改"),
+            ("2 工作目录", "写入仅限指定目录"),
+            ("3 受控", "sudo 需手动解锁"),
+            ("4 完全", "自动输入 sudo 密码"),
+        ]
+        gap = 8
+        chip_w = (avail - gap * 3) / 4.0
+        for i, (name, desc) in enumerate(modes):
+            x1 = rx1 + pad + i * (chip_w + gap)
+            x2 = x1 + chip_w
+            _round_rect(canvas, x1, tip_y1, x2, tip_y2, 12, fill="#F4FBF8",
+                        outline="#D3E9E1", width=1, tags=("ui",))
+            canvas.create_text(x1 + 12, tip_y1 + 20, text=name, anchor="w",
+                               fill=INK, font=(FONT, 9, "bold"), tags=("ui",))
+            canvas.create_text(x1 + 12, tip_y1 + 41, text=desc, anchor="w",
+                               fill=MUTED, font=(FONT, 8), tags=("ui",))
 
     def _draw_device_panel(self) -> None:
         assert self._layout is not None
@@ -1205,6 +1479,11 @@ class LauncherApp:
     def _position_widgets(self) -> None:
         if self._layout is None:
             return
+        if self._view != "main":
+            for win in self._entry_windows.values():
+                self.canvas.itemconfigure(win, state="hidden")
+            self.canvas.itemconfigure(self._log_window, state="hidden")
+            return
         geo = self._layout["form_geo"]
         s = self._scale
         for key, rect in geo["entries"].items():
@@ -1216,14 +1495,14 @@ class LauncherApp:
             self.canvas.coords(win, rect[0] + pad, rect[1] + 2)
             self.canvas.itemconfigure(
                 win, width=max(30, int(round(width * s))),
-                height=max(20, int(round(34 * s))))
+                height=max(20, int(round(34 * s))), state="normal")
             self.canvas.tag_raise(win)
         inner = self._log_inner_rect()
         iw, ih = inner[2] - inner[0], inner[3] - inner[1]
         self.canvas.coords(self._log_window, inner[0] + 10, inner[1] + 8)
         self.canvas.itemconfigure(
             self._log_window, width=max(60, int(round((iw - 20) * s))),
-            height=max(30, int(round((ih - 16) * s))))
+            height=max(30, int(round((ih - 16) * s))), state="normal")
         self.canvas.tag_raise(self._log_window)
 
     # -- devices -----------------------------------------------------------
@@ -1327,7 +1606,7 @@ class LauncherApp:
             self._position_widgets()
 
     def _on_mousewheel(self, event: tk.Event) -> None:
-        if self._layout is None:
+        if self._layout is None or self._view != "main":
             return
         x1, y1, x2, y2 = self._layout["device_list"]
         s = self._scale
@@ -1375,6 +1654,8 @@ class LauncherApp:
 
     # -- connect / stop ----------------------------------------------------
     def on_connect(self) -> None:
+        if self._view != "main":
+            return
         if self.connected or self.worker is not None:
             return
         values = {
