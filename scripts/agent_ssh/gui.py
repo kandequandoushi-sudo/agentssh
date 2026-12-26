@@ -66,20 +66,39 @@ MODE_BADGE = {
     4: ("#FCEBEC", "#AE444B"),
 }
 
-AGENT_PROMPT = (
-    "本机已安装 rsh（远程 SSH 执行器），请直接使用，不要重新安装。\n"
-    "1. 先运行 `rsh list` 查看当前会话；如果提示找不到 rsh，可用完整路径："
-    "C:\\Program Files\\rsh\\rsh.cmd。\n"
-    "2. 如果返回 DAEMON_NOT_RUNNING（或没有会话），说明我还没在启动器里连接设备："
-    "请提醒我双击「rsh 启动器」，输入 IP、用户名、密码，选好权限模式后点「连接」，"
-    "并保持窗口打开。\n"
-    "3. 连接就绪后，用 `rsh exec \"命令\"` 在远端持久会话中执行命令"
-    "（默认 JSON 输出，判断 ok==true 且 exit_code==0）；"
-    "传文件用 `rsh put 本地 远端`，下载用 `rsh get 远端 本地`。\n"
-    "4. 会话由我在启动器里创建：你不能自行启动守护进程、切换权限模式或读取密码；"
-    "遇到 USER_LAUNCH_REQUIRED / POLICY_DENIED 请提示我在启动器里处理；"
-    "遇到 SUDO_PASSWORD_REQUIRED 请让我在自己的终端运行 `rsh unlock --ask-pass` 后重试。"
-)
+def _rsh_command_hint() -> str:
+    """Full path of rsh.cmd for the current install location (for the agent prompt)."""
+    candidates: List[str] = []
+    if getattr(sys, "frozen", False):
+        base = os.path.dirname(os.path.abspath(sys.executable))
+        candidates.append(os.path.join(base, "rsh.cmd"))
+        candidates.append(os.path.join(base, "rsh.exe"))
+    try:
+        candidates.append(util.app_path("bin", "rsh.cmd"))
+    except Exception:
+        pass
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+    return r"C:\Program Files\rsh\rsh.cmd"
+
+
+def build_agent_prompt() -> str:
+    cmd_hint = _rsh_command_hint()
+    return (
+        "本机已安装 rsh（远程 SSH 执行器），请直接使用，不要重新安装。\n"
+        "1. 先运行 `rsh list` 查看当前会话；如果提示找不到 rsh，可用完整路径："
+        + cmd_hint + "。\n"
+        "2. 如果返回 DAEMON_NOT_RUNNING（或没有会话），说明我还没在启动器里连接设备："
+        "请提醒我双击「rsh 启动器」，输入 IP、用户名、密码，选好权限模式后点「连接」，"
+        "并保持窗口打开。\n"
+        "3. 连接就绪后，用 `rsh exec \"命令\"` 在远端持久会话中执行命令"
+        "（默认 JSON 输出，判断 ok==true 且 exit_code==0）；"
+        "传文件用 `rsh put 本地 远端`，下载用 `rsh get 远端 本地`。\n"
+        "4. 会话由我在启动器里创建：你不能自行启动守护进程、切换权限模式或读取密码；"
+        "遇到 USER_LAUNCH_REQUIRED / POLICY_DENIED 请提示我在启动器里处理；"
+        "遇到 SUDO_PASSWORD_REQUIRED 请让我在自己的终端运行 `rsh unlock --ask-pass` 后重试。"
+    )
 
 # -- small pure helpers ------------------------------------------------------
 def _asset_path(rel: str) -> str:
@@ -517,8 +536,9 @@ class LauncherApp:
 
     def copy_agent_prompt(self) -> None:
         try:
+            prompt = build_agent_prompt()
             self.root.clipboard_clear()
-            self.root.clipboard_append(AGENT_PROMPT)
+            self.root.clipboard_append(prompt)
             self.root.update()
         except Exception as exc:
             messagebox.showerror("复制失败", "无法写入剪贴板：%s" % exc)
@@ -1071,8 +1091,9 @@ class LauncherApp:
         tip_y1 = tip_y2 - 62
         max_box_y2 = tip_y1 - 62  # leave room for the copy row above mode tips
 
+        prompt_text = build_agent_prompt()
         text_id = canvas.create_text(
-            rx1 + pad + 18, box_y1 + 16, text=AGENT_PROMPT, anchor="nw",
+            rx1 + pad + 18, box_y1 + 16, text=prompt_text, anchor="nw",
             fill="#D8F0EA", font=(FONT, 9), width=box_w - 36, tags=("ui",))
         bbox = canvas.bbox(text_id)
         text_h = ((bbox[3] - bbox[1]) / self._scale) if bbox else 110.0

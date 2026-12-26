@@ -18,7 +18,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1
 
 脚本会：
 
-1. 读取 `scripts\agent_ssh\__init__.py` 的版本号（语义化版本，如 `1.4.9`）；
+1. 读取 `scripts\agent_ssh\__init__.py` 的版本号（语义化版本，如 `1.4.10`）；
 2. 调用 `packaging\build.ps1 -ExeOnly`，用 PyInstaller 打出独立的控制台版 `packaging\build\pyi\rsh.exe`（GUI/CLI/MCP）和窗口版 `rsh-gui.exe`（双击启动 GUI 不创建控制台），均含 paramiko 并带 `rsh.ico` 图标；
 3. 校验 `rsh.exe --version` 与版本号一致；
 4. 调用 Inno Setup 编译 `packaging\inno\rsh.iss`；

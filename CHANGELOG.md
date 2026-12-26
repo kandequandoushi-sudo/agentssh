@@ -2,6 +2,14 @@
 
 本文件记录用户可见的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.10] - 2026-12-26
+
+设置页「给智能体的提示词」中的备用完整路径改为按实际安装位置动态生成。
+
+### Changed
+
+- **提示词不再写死默认路径**：`_rsh_command_hint()` 优先取当前 `rsh-gui.exe` 所在目录下的 `rsh.cmd` / `rsh.exe`（自定义安装目录安装后即为该目录），源码运行时取 `%USERPROFILE%\.rsh\bin\rsh.cmd`，都找不到才回退 `C:\Program Files\rsh\rsh.cmd`；设置页显示与「复制提示词」都使用实际路径。
+
 ## [1.4.9] - 2026-12-26
 
 启动器窗口与任务栏图标换成全新的 rsh 品牌图标，不再显示 Python/Tk 默认羽毛。

@@ -3,7 +3,7 @@
 ; Requires Inno Setup 6 (ISCC.exe).
 
 #ifndef Version
-  #define Version "1.4.9"
+  #define Version "1.4.10"
 #endif
 
 [Setup]
