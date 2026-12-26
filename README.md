@@ -6,7 +6,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.4.3**（见 [`CHANGELOG.md`](CHANGELOG.md)）
+当前版本：**1.4.4**（见 [`CHANGELOG.md`](CHANGELOG.md)）
 
 ---
 
@@ -39,9 +39,11 @@
 `Releases\<版本>\rsh-setup-<版本>.exe` 是标准的 Inno Setup 安装向导：
 
 1. 阅读并**必须接受** [`LICENSE`](LICENSE)（GPL-3.0-or-later）才能继续；
-2. 选择安装目录，默认 `%LOCALAPPDATA%\Programs\rsh`，也可以装到其他有写权限的目录；
+2. 选择安装目录，默认 `C:\Program Files\rsh`（需要管理员权限，安装/卸载时会弹出 UAC 确认），也可以装到其他有写权限的目录；
 3. 可选“创建桌面快捷方式”“加入用户 PATH”（建议保留）；
 4. 安装程序完全离线，不下载 Python 或任何依赖。
+
+从 1.4.3 及更早版本升级时，向导会自动静默卸载旧版装在 `%LOCALAPPDATA%\Programs\rsh` 的当前用户安装，再安装到新目录，避免留下重复的卸载项和陈旧 PATH。
 
 程序装到所选目录，运行时数据仍然放在 `%USERPROFILE%\.rsh`（设备、日志、`known_hosts`）。升级时保留这些数据。
 
@@ -118,7 +120,7 @@ pwsh -File scripts\run_tests.ps1
 ## 版本管理
 
 - 语义化版本：`MAJOR.MINOR.PATCH`，版本号唯一来源是 `scripts/agent_ssh/__init__.py`；
-- 每个版本对应一个 annotated tag（如 `v1.4.3`）和 `CHANGELOG.md` 条目；
+- 每个版本对应一个 annotated tag（如 `v1.4.4`）和 `CHANGELOG.md` 条目；
 - 构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`、`*.exe`、`*.zip`）不进 Git。
 
 ## 许可证

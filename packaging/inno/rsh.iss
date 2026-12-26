@@ -3,7 +3,7 @@
 ; Requires Inno Setup 6 (ISCC.exe).
 
 #ifndef Version
-  #define Version "1.4.3"
+  #define Version "1.4.4"
 #endif
 
 [Setup]
@@ -13,32 +13,43 @@ AppVersion={#Version}
 AppVerName=rsh {#Version}
 AppPublisher=rsh Project
 AppCopyright=Copyright (C) 2026 agentssh contributors
-DefaultDirName={localappdata}\Programs\rsh
+DefaultDirName={autopf}\rsh
 DefaultGroupName=rsh
 DisableDirPage=no
+DisableWelcomePage=no
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir=..\dist-inno
 OutputBaseFilename=rsh-setup-{#Version}
 Compression=lzma2/ultra64
 SolidCompression=yes
-WizardStyle=modern
-PrivilegesRequired=lowest
+WizardStyle=modern light windows11
+WizardSizePercent=100
+WizardBackImageFile=wizard-bg.png
+WizardBackColor=#ffffff
+WizardImageFile=rsh-side.png
+WizardSmallImageFile=rsh-logo-small.png
+SetupIconFile=rsh.ico
+PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
-UninstallDisplayIcon={app}\rsh.exe
+ArchitecturesInstallIn64BitMode=x64compatible
+UninstallDisplayIcon={app}\rsh-gui.exe
 VersionInfoVersion={#Version}.0
 VersionInfoProductName=rsh
 VersionInfoDescription=rsh installer
 CloseApplications=yes
 RestartApplications=no
-UsePreviousAppDir=yes
+UsePreviousAppDir=no
 UsePreviousTasks=yes
 SetupLogging=yes
 AllowNoIcons=yes
 
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
+
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："
-Name: "addtopath"; Description: "将 rsh 加入用户 PATH（推荐，智能体才能直接调用 rsh）"; GroupDescription: "附加任务："; Flags: checkedonce
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式与 PATH："
+Name: "addtopath"; Description: "将 rsh 加入用户 PATH（推荐，智能体才能直接调用 rsh）"; GroupDescription: "快捷方式与 PATH："; Flags: checkedonce
 
 [Files]
 Source: "..\build\pyi\rsh.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -77,6 +88,41 @@ Type: files; Name: "{app}\rsh_mcp.cmd"
 Type: files; Name: "{app}\启动rsh.cmd"
 
 [Code]
+procedure InitializeWizard();
+begin
+  // 标题与正文配色向 Proteus 安装向导的蓝白风格靠拢。
+  WizardForm.PageNameLabel.Font.Name := 'Microsoft YaHei UI';
+  WizardForm.PageNameLabel.Font.Size := 13;
+  WizardForm.PageNameLabel.Font.Style := [fsBold];
+  WizardForm.PageNameLabel.Font.Color := StrToColor('#1B5FA8');
+  WizardForm.PageDescriptionLabel.Font.Name := 'Microsoft YaHei UI';
+  WizardForm.PageDescriptionLabel.Font.Size := 10;
+  WizardForm.PageDescriptionLabel.Font.Color := StrToColor('#44546A');
+  WizardForm.WelcomeLabel1.Font.Name := 'Microsoft YaHei UI';
+  WizardForm.WelcomeLabel1.Font.Size := 18;
+  WizardForm.WelcomeLabel1.Font.Style := [fsBold];
+  WizardForm.WelcomeLabel1.Font.Color := StrToColor('#1B5FA8');
+  WizardForm.WelcomeLabel2.Font.Name := 'Microsoft YaHei UI';
+  WizardForm.WelcomeLabel2.Font.Size := 10;
+  WizardForm.WelcomeLabel2.Font.Color := StrToColor('#2B3440');
+  WizardForm.FinishedHeadingLabel.Font.Name := 'Microsoft YaHei UI';
+  WizardForm.FinishedHeadingLabel.Font.Size := 18;
+  WizardForm.FinishedHeadingLabel.Font.Style := [fsBold];
+  WizardForm.FinishedHeadingLabel.Font.Color := StrToColor('#1B5FA8');
+  WizardForm.FinishedLabel.Font.Name := 'Microsoft YaHei UI';
+  WizardForm.FinishedLabel.Font.Size := 10;
+  WizardForm.FinishedLabel.Font.Color := StrToColor('#2B3440');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  // 自定义样式会在切页时重置页面大字颜色，这里按页重新着色。
+  if CurPageID = wpWelcome then
+    WizardForm.WelcomeLabel1.Font.Color := StrToColor('#1B5FA8')
+  else if CurPageID = wpFinished then
+    WizardForm.FinishedHeadingLabel.Font.Color := StrToColor('#1B5FA8');
+end;
+
 procedure CreateWrapper(const FileName, Body: string);
 begin
   SaveStringToFile(ExpandConstant('{app}\' + FileName), Body, False);
@@ -123,12 +169,36 @@ begin
     RunPowerShellScript('stop-old-daemon.ps1', '');
 end;
 
+procedure RemoveLegacyPerUserInstall();
+var
+  LegacyDir, Uninstaller: string;
+  ResultCode, I: Integer;
+begin
+  // 1.4.3 及更早版本装在当前用户目录；升级到 Program Files 时先把旧版
+  // 干净卸载，避免“应用和功能”出现两条记录、旧目录残留和陈旧 PATH。
+  LegacyDir := ExpandConstant('{localappdata}\Programs\rsh');
+  Uninstaller := LegacyDir + '\unins000.exe';
+  if not FileExists(Uninstaller) then
+    Exit;
+  Log('Migrating legacy per-user installation: ' + LegacyDir);
+  Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Log('Legacy uninstaller exit code: ' + IntToStr(ResultCode));
+  for I := 1 to 120 do
+  begin
+    if not FileExists(Uninstaller) then
+      Break;
+    Sleep(250);
+  end;
+  Sleep(500);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   // Runs before the old rsh.exe is replaced (or removed on uninstall-side
   // upgrade), so the old daemon/launcher is no longer holding the files.
   StopOldDaemon();
   Sleep(300);
+  RemoveLegacyPerUserInstall();
   Result := '';
 end;
 

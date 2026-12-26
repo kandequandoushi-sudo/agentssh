@@ -2,7 +2,7 @@
 
 > **你是智能体**。用户把这个文件夹（或压缩包）交给你，让你自己安装。
 > 只需要读本文件，按顺序照着做即可；`说明.md` 是给人看的背景资料，不用读。
-> **如果本机已经装过 rsh（`Get-Command rsh` 能找到，或 `%LOCALAPPDATA%\Programs\rsh\rsh.exe`、`%USERPROFILE%\.rsh\bin\rsh.cmd` 存在），不要重装，改读 `AGENT_USAGE.md` 直接用。**
+> **如果本机已经装过 rsh（`Get-Command rsh` 能找到，或 `%ProgramFiles%\rsh\rsh.exe`（旧版为 `%LOCALAPPDATA%\Programs\rsh\rsh.exe`）、`%USERPROFILE%\.rsh\bin\rsh.cmd` 存在），不要重装，改读 `AGENT_USAGE.md` 直接用。**
 >
 > **优先用标准安装包（1.4.1 起为 GPLv3 开源）**：双击 `Releases\<版本>\rsh-setup-<版本>.exe`，由用户自己阅读并接受 GPLv3 许可证、选择安装目录。安装包已自带 Python 与 paramiko，**不需要本机 Python，也不要再用 `install.ps1` 覆盖**。智能体不能替用户点“我接受协议”。
 
@@ -53,7 +53,7 @@ rsh doctor --host <IP>
 rsh exec "uname -a; whoami; pwd"
 ```
 
-> 当前已打开的终端/DSH 进程可能还没刷新 PATH：标准安装包的完整路径是 `& "$env:LOCALAPPDATA\Programs\rsh\rsh.cmd"`，源码安装是 `& "$env:USERPROFILE\.rsh\bin\rsh.cmd"`。新开的终端可以直接写 `rsh ...`。
+> 当前已打开的终端/DSH 进程可能还没刷新 PATH：标准安装包的完整路径是 `& "$env:ProgramFiles\rsh\rsh.cmd"`，源码安装是 `& "$env:USERPROFILE\.rsh\bin\rsh.cmd"`。新开的终端可以直接写 `rsh ...`。
 
 ---
 
@@ -237,7 +237,7 @@ rsh exec "<命令>"
 
 其它排查：
 
-- `rsh` 命令找不到 → 标准安装用 `& "$env:LOCALAPPDATA\Programs\rsh\rsh.cmd"`，源码安装用 `& "$env:USERPROFILE\.rsh\bin\rsh.cmd"`；PATH 要新终端才生效。
+- `rsh` 命令找不到 → 标准安装用 `& "$env:ProgramFiles\rsh\rsh.cmd"`，源码安装用 `& "$env:USERPROFILE\.rsh\bin\rsh.cmd"`；PATH 要新终端才生效。
 - 连不上（TCP 不通）→ ping、确认 IP/网段/防火墙、确认 SSH 端口。
 - 输出乱码 → 工具统一 UTF-8；如果你在旧控制台看，属显示问题，JSON 内容是对的。
 

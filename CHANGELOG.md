@@ -2,6 +2,17 @@
 
 本文件记录用户可见的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.4] - 2026-12-26
+
+安装向导界面重做，并把默认安装目录改为 `C:\Program Files\rsh`。
+
+### Changed
+
+- **安装向导向 Proteus 蓝白风格靠拢**：新增简体中文语言文件 `packaging/inno/ChineseSimplified.isl`，欢迎页、许可协议、目标位置、附加任务、准备安装和完成页全部中文化；采用 Inno 浅色现代主题、蓝白波浪页脚、蓝色加粗标题、左侧 rsh 品牌插画与右上角图标。
+- **默认安装位置改为 `C:\Program Files\rsh`**：`DefaultDirName={autopf}\rsh`、`PrivilegesRequired=admin`、`ArchitecturesInstallIn64BitMode=x64compatible`；安装与卸载时由 UAC 确认管理员权限，仍可在向导里自选其他目录。
+- **旧版当前用户安装自动迁移**：从 1.4.3 及更早版本（`%LOCALAPPDATA%\Programs\rsh`）升级时，安装程序先静默卸载旧版并清理旧快捷方式、卸载项与 PATH，再安装到新目录，避免「应用和功能」出现重复条目。
+- **统一品牌图标**：新增 `packaging/inno/rsh.ico`，用于安装包、`rsh.exe` 与 `rsh-gui.exe`；卸载项图标指向 `rsh-gui.exe`。
+
 ## [1.4.3] - 2026-12-23
 
 修复双击 GUI 启动器时出现空白终端窗口的问题。

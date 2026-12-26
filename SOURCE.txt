@@ -1,14 +1,14 @@
 rsh corresponding source code
 =============================
 
-Version: 1.4.3
+Version: 1.4.4
 License: GNU General Public License v3.0 or later (see LICENSE)
 
 Source repository:
 https://github.com/kandequandoushi-sudo/agentssh
 
 This release's source tree:
-https://github.com/kandequandoushi-sudo/agentssh/tree/v1.4.3
+https://github.com/kandequandoushi-sudo/agentssh/tree/v1.4.4
 
 The complete corresponding source for the binaries in this installer is the
 source tree above. If you received a binary without network access to it,

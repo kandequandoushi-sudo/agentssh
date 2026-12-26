@@ -7,7 +7,7 @@
 > 用户若选择「记住这台设备」并勾选“保存密码”，只有 DPAPI 加密后的密文写进 `devices.json`，你也不要尝试解密或复制它。
 > **用户在启动器窗口里能看到你的每一条命令**（时间/退出码/耗时/命令原文，并同步写进 `daemon.log`）。
 > **模式1 是只读：`put` 上传会被拒绝**；需要上传请让用户切换到模式2/3/4。
-> **安装位置**：标准安装包默认装在 `%LOCALAPPDATA%\Programs\rsh`，安装时已加入用户 PATH（可选）。当前进程 PATH 没刷新时，完整路径用 `& "$env:LOCALAPPDATA\Programs\rsh\rsh.cmd"`；源码安装的完整路径是 `& "$env:USERPROFILE%\.rsh\bin\rsh.cmd"`。
+> **安装位置**：标准安装包默认装在 `%ProgramFiles%\rsh`（需要管理员权限），安装时已加入用户 PATH（可选）。当前进程 PATH 没刷新时，完整路径用 `& "$env:ProgramFiles\rsh\rsh.cmd"`；源码安装的完整路径是 `& "$env:USERPROFILE%\.rsh\bin\rsh.cmd"`。
 
 ---
 
@@ -29,7 +29,7 @@ rsh doctor --human
 rsh <子命令> ...
 ```
 
-- 优先用 `rsh ...`；如果当前进程的 PATH 还没刷新导致找不到，用上面的完整路径（标准安装 `%LOCALAPPDATA%\Programs\rsh\rsh.cmd`，源码安装 `%USERPROFILE%\.rsh\bin\rsh.cmd`）。
+- 优先用 `rsh ...`；如果当前进程的 PATH 还没刷新导致找不到，用上面的完整路径（标准安装 `%ProgramFiles%\rsh\rsh.cmd`，源码安装 `%USERPROFILE%\.rsh\bin\rsh.cmd`）。
 - 所有命令默认输出 JSON：`ok`、`exit_code`、`output`、`cwd`、`error{code,message,hint}`。
 - 判断成功：`ok == true` 且 `exit_code == 0`。
 
