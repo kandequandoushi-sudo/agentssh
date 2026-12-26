@@ -18,7 +18,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1
 
 脚本会：
 
-1. 读取 `scripts\agent_ssh\__init__.py` 的版本号（语义化版本，如 `1.4.4`）；
+1. 读取 `scripts\agent_ssh\__init__.py` 的版本号（语义化版本，如 `1.4.5`）；
 2. 调用 `packaging\build.ps1 -ExeOnly`，用 PyInstaller 打出独立的控制台版 `packaging\build\pyi\rsh.exe`（GUI/CLI/MCP）和窗口版 `rsh-gui.exe`（双击启动 GUI 不创建控制台），均含 paramiko 并带 `rsh.ico` 图标；
 3. 校验 `rsh.exe --version` 与版本号一致；
 4. 调用 Inno Setup 编译 `packaging\inno\rsh.iss`；
@@ -32,10 +32,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-inno.ps1
 - `DefaultDirName={autopf}\rsh`（64 位系统即 `C:\Program Files\rsh`），`DisableDirPage=no`：用户可自选安装目录；
 - `PrivilegesRequired=admin` + `ArchitecturesInstallIn64BitMode=x64compatible`：按机器安装，安装与卸载会请求管理员权限（UAC）；
 - 中文界面：`Languages` 使用仓库自带的 `ChineseSimplified.isl`；`WizardStyle=modern light windows11`，配合 `wizard-bg.png`（蓝白波浪页脚）、`rsh-side.png`（欢迎页插画）、`rsh-logo-small.png`（右上角图标）与 `rsh.ico`；
-- 升级迁移：`PrepareToInstall` 先停旧进程，再静默卸载旧版 `%LOCALAPPDATA%\Programs\rsh` 当前用户安装（清理旧卸载项/快捷方式/PATH），然后安装到新目录；
+- 升级迁移：`PrepareToInstall` 先停旧进程，再由 `uninstall-old.ps1` 扫描 HKLM/HKCU（含 WOW6432Node）中同一 AppId 的旧版卸载项，静默运行旧版卸载器（不限于默认目录，也覆盖旧版当前用户安装到自定义目录的情况），清理旧卸载项/快捷方式/PATH，然后安装到新目录；
 - 可选任务：桌面快捷方式、加入用户 PATH（`path-add.ps1` 会把新目录放到 PATH 最前）；
 - 安装前（`PrepareToInstall`，复制文件之前）用临时解压出的 `stop-old-daemon.ps1` 停掉旧版守护进程/启动器（只结束经进程路径或命令行确认属于 rsh/python agent_ssh 的 pid，校验不通过不杀）；
-- 卸载时（删除文件之前）同样先停旧进程，再调用 `path-remove.ps1` 删除 PATH 条目，并删除快捷方式、程序文件；`%USERPROFILE%\.rsh` 中的设备、日志、`known_hosts` **默认保留**；
+- 开始菜单：安装时创建 `rsh` 分组下的「rsh 启动器」「卸载 rsh」快捷方式；卸载时删除分组并清理旧版 `rsh 远程 SSH` 残留；
+- 卸载时（删除文件之前）同样先停旧进程，再调用 `path-remove.ps1` 删除 PATH 条目，并删除快捷方式、程序文件；交互式卸载会弹窗询问是否保留用户数据（已保存的设备 IP、用户名和加密密码）：选“是”保留 `%USERPROFILE%\.rsh`，选“否”删除，选“取消”不卸载；静默卸载（包括升级时自动卸载旧版本）默认保留；
 - 安装包完全离线，不下载 Python 或任何依赖。
 
 ## 旧的自制安装器（备用）
