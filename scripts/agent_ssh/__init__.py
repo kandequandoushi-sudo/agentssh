@@ -9,5 +9,5 @@ agent request live.  Credentials stay in memory unless the user explicitly opts
 to remember the device (then only the DPAPI-sealed secret is stored).
 """
 
-__version__ = "1.4.6"
+__version__ = "1.4.7"
 __all__ = ["__version__"]

@@ -136,6 +136,100 @@ def _open_image(path: str) -> Optional["Image.Image"]:
         return None
 
 
+class ScaledCanvas(tk.Canvas):
+    """Canvas that takes virtual (unscaled) coordinates and maps them to pixels.
+
+    The whole launcher is laid out on a ~1220x850 virtual canvas; when the
+    window grows (e.g. maximized on a 2560x1600 display) the UI scale is
+    raised so panels, controls and fonts grow together instead of leaving
+    tiny sidebars around a giant wallpaper.
+    """
+
+    def __init__(self, master: tk.Misc, scale: float = 1.0, **kwargs: Any) -> None:
+        super().__init__(master, **kwargs)
+        self.ui_scale = float(scale)
+
+    def set_ui_scale(self, scale: float) -> None:
+        self.ui_scale = max(0.1, float(scale))
+
+    def _pt(self, value: float) -> float:
+        return float(value) * self.ui_scale
+
+    def _coord_args(self, args: tuple) -> List[float]:
+        out: List[float] = []
+
+        def add(value: Any) -> None:
+            if isinstance(value, (list, tuple)):
+                for item in value:
+                    add(item)
+            else:
+                out.append(float(value) * self.ui_scale)
+
+        for arg in args:
+            add(arg)
+        return out
+
+    def _scaled_font(self, font: Any) -> Any:
+        if not font or isinstance(font, str):
+            return font
+        try:
+            family, size = font[0], font[1]
+            style = tuple(font[2:])
+        except (TypeError, IndexError):
+            return font
+        if not isinstance(size, (int, float)):
+            return font
+        if size > 0:  # points -> pixel size (negative = pixels in Tk)
+            px = max(6, int(round(float(size) * 96.0 / 72.0 * self.ui_scale)))
+        elif size < 0:
+            px = max(6, int(round(float(-size) * self.ui_scale)))
+        else:
+            return font
+        return (family, -px) + style
+
+    def _scale_kwargs(self, kwargs: Dict[str, Any], text: bool = False) -> Dict[str, Any]:
+        kw = dict(kwargs)
+        if kw.get("font") is not None:
+            kw["font"] = self._scaled_font(kw["font"])
+        if kw.get("width") is not None:
+            if text:
+                kw["width"] = max(1, int(round(float(kw["width"]) * self.ui_scale)))
+            else:
+                kw["width"] = max(1, int(round(float(kw["width"]) * self.ui_scale)))
+        return kw
+
+    def create_text(self, x: float, y: float, **kwargs: Any) -> int:  # type: ignore[override]
+        return super().create_text(self._pt(x), self._pt(y),
+                                   **self._scale_kwargs(kwargs, text=True))
+
+    def create_polygon(self, *args: Any, **kwargs: Any) -> int:  # type: ignore[override]
+        coords = self._coord_args(args)
+        return super().create_polygon(*coords, **self._scale_kwargs(kwargs))
+
+    def create_line(self, *args: Any, **kwargs: Any) -> int:  # type: ignore[override]
+        coords = self._coord_args(args)
+        return super().create_line(*coords, **self._scale_kwargs(kwargs))
+
+    def create_rectangle(self, *args: Any, **kwargs: Any) -> int:  # type: ignore[override]
+        coords = self._coord_args(args)
+        return super().create_rectangle(*coords, **self._scale_kwargs(kwargs))
+
+    def create_oval(self, *args: Any, **kwargs: Any) -> int:  # type: ignore[override]
+        coords = self._coord_args(args)
+        return super().create_oval(*coords, **self._scale_kwargs(kwargs))
+
+    def create_window(self, x: float, y: float, **kwargs: Any) -> int:  # type: ignore[override]
+        return super().create_window(self._pt(x), self._pt(y), **kwargs)
+
+    def create_image(self, x: float, y: float, **kwargs: Any) -> int:  # type: ignore[override]
+        return super().create_image(self._pt(x), self._pt(y), **kwargs)
+
+    def coords(self, item: Any, *args: Any) -> Any:  # type: ignore[override]
+        if args:
+            return super().coords(item, *self._coord_args(args))
+        return super().coords(item)
+
+
 class LauncherApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -160,8 +254,10 @@ class LauncherApp:
         self._show_pass = False
 
         self._seq = 0
+        self._scale = 1.0
         self._layout: Optional[Dict[str, Any]] = None
         self._canvas_size: Tuple[int, int] = (0, 0)
+        self._ui_size: Tuple[int, int] = (0, 0)
         self._resize_job: Optional[str] = None
         self._pending_size: Optional[Tuple[int, int]] = None
         self._bg_photo: Optional["ImageTk.PhotoImage"] = None
@@ -196,8 +292,8 @@ class LauncherApp:
         self.var_remember = tk.BooleanVar(value=False)
         self.var_save_pass = tk.BooleanVar(value=False)
 
-        self.canvas = tk.Canvas(root, bg="#0B2423", highlightthickness=0,
-                                bd=0, relief="flat")
+        self.canvas = ScaledCanvas(root, scale=1.0, bg="#0B2423", highlightthickness=0,
+                                   bd=0, relief="flat")
         self.canvas.pack(fill="both", expand=True)
         self._build_widgets()
         self._bind_events()
@@ -427,14 +523,19 @@ class LauncherApp:
         iw = ir - il
         entry_h = 38
         port_w = 124
-        row1_label, row1_entry = y1 + 58, y1 + 76
-        row2_label, row2_entry = y1 + 132, y1 + 150
-        row3_label, row3_entry = y1 + 206, y1 + 224
-        row4_label, row4_entry = y1 + 280, y1 + 298
-        mode_label = y1 + 356
-        pills_y, pills_h = y1 + 374, 40
-        desc_y, desc_h = y1 + 424, 68
-        row5_label, row5_entry = y1 + 512, y1 + 530
+        # When the window is taller than the 850px design height, spread the
+        # form sections down the panel instead of leaving one giant gap.
+        stretch = min(max(0.0, (y2 - y1) - 762.0), 190.0)
+        s1, s2, s3 = 0.08 * stretch, 0.24 * stretch, 0.40 * stretch
+        s4, sm, s5 = 0.56 * stretch, 0.74 * stretch, 0.95 * stretch
+        row1_label, row1_entry = y1 + 58 + s1, y1 + 76 + s1
+        row2_label, row2_entry = y1 + 132 + s2, y1 + 150 + s2
+        row3_label, row3_entry = y1 + 206 + s3, y1 + 224 + s3
+        row4_label, row4_entry = y1 + 280 + s4, y1 + 298 + s4
+        mode_label = y1 + 356 + sm
+        pills_y, pills_h = y1 + 374 + sm, 40
+        desc_y, desc_h = y1 + 424 + sm, 68 + min(30.0, stretch * 0.20)
+        row5_label, row5_entry = y1 + 512 + s5, y1 + 530 + s5
         entries = {
             "name": (il, row1_entry, ir - port_w - 14, row1_entry + entry_h),
             "port": (ir - port_w, row1_entry, ir, row1_entry + entry_h),
@@ -486,10 +587,10 @@ class LauncherApp:
         gap = 14
         top, bottom = header_h, h - margin
         content_h = max(100, bottom - top)
-        left_w = max(278, min(318, int(w * 0.255)))
-        right_w = max(420, min(448, int(w * 0.365)))
+        left_w = max(278, min(390, int(w * 0.255)))
+        right_w = max(430, min(560, int(w * 0.365)))
         device_x1, device_x2 = margin, margin + left_w
-        devices_h = max(350, min(430, int(content_h * 0.54)))
+        devices_h = max(350, min(450, int(content_h * 0.54)))
         left = (device_x1, top, device_x2, top + devices_h)
         log = (device_x1, top + devices_h + gap, device_x2, bottom)
         form = (w - margin - right_w, top, w - margin, bottom)
@@ -540,11 +641,29 @@ class LauncherApp:
     def _apply_canvas_size(self, w: int, h: int) -> None:
         if w < 200 or h < 200:
             return
+        raw_scale = min(w / 1220.0, h / 850.0)
+        scale = max(1.0, min(raw_scale, 1.55))
+        self._scale = scale
+        self.canvas.set_ui_scale(scale)
         self._canvas_size = (w, h)
-        self._layout = self._compute_layout(w, h)
+        vw = max(200, int(round(w / scale)))
+        vh = max(200, int(round(h / scale)))
+        self._ui_size = (vw, vh)
+        self._layout = self._compute_layout(vw, vh)
+        self._apply_widget_scale()
         self._render_background()
         self._redraw_ui()
         self._position_widgets()
+
+    def _apply_widget_scale(self) -> None:
+        if not hasattr(self, "entries"):
+            return
+        s = self._scale
+        entry_px = max(9, int(round(10.0 * 96.0 / 72.0 * s)))
+        for ent in self.entries.values():
+            ent.configure(font=(FONT, -entry_px))
+        log_px = max(9, int(round(9.0 * 96.0 / 72.0 * s)))
+        self.log.configure(font=(MONO, -log_px))
 
     def _render_background(self) -> None:
         if self._layout is None:
@@ -598,22 +717,26 @@ class LauncherApp:
 
         border_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         bd = ImageDraw.Draw(border_layer)
-        radius = 20
+        s = self._scale
+        radius = max(8, int(round(20 * s)))
+        pad = max(8, int(round(18 * s)))
+        shadow_dy = max(2, int(round(5 * s)))
+        shadow_blur = max(4, int(round(10 * s)))
+        glass_blur = max(4, int(round(11 * s)))
         for key, style in (("left", "light"), ("form", "light"), ("log", "dark")):
             rx1, ry1, rx2, ry2 = self._layout[key]
-            x1, y1 = max(0, int(rx1)), max(0, int(ry1))
-            x2, y2 = min(w, int(rx2)), min(h, int(ry2))
+            x1, y1 = max(0, int(round(rx1 * s))), max(0, int(round(ry1 * s)))
+            x2, y2 = min(w, int(round(rx2 * s))), min(h, int(round(ry2 * s)))
             pw, ph = x2 - x1, y2 - y1
             if pw < 20 or ph < 20:
                 continue
 
             # Drop shadow drawn locally (fast) instead of blurring full canvas.
-            pad = 18
             shadow = Image.new("RGBA", (pw + pad * 2, ph + pad * 2), (0, 0, 0, 0))
             ImageDraw.Draw(shadow).rounded_rectangle(
-                (pad, pad + 5, pad + pw, pad + ph + 7),
+                (pad, pad + shadow_dy, pad + pw, pad + ph + shadow_dy + 2),
                 radius=radius, fill=(3, 24, 23, 95))
-            shadow = shadow.filter(ImageFilter.GaussianBlur(10))
+            shadow = shadow.filter(ImageFilter.GaussianBlur(shadow_blur))
             sx, sy = x1 - pad, y1 - pad
             cx1, cy1 = max(0, sx), max(0, sy)
             cx2, cy2 = min(w, sx + shadow.width), min(h, sy + shadow.height)
@@ -621,7 +744,8 @@ class LauncherApp:
                 crop = shadow.crop((cx1 - sx, cy1 - sy, cx2 - sx, cy2 - sy))
                 base.alpha_composite(crop, (cx1, cy1))
 
-            region = base.crop((x1, y1, x2, y2)).filter(ImageFilter.GaussianBlur(11))
+            region = base.crop((x1, y1, x2, y2)).filter(
+                ImageFilter.GaussianBlur(glass_blur))
             if style == "light":
                 region = ImageEnhance.Brightness(region).enhance(1.12)
                 tint = Image.new("RGBA", (pw, ph), (249, 254, 251, 190))
@@ -638,7 +762,8 @@ class LauncherApp:
 
     def _draw_fallback_background(self) -> None:
         assert self._layout is not None
-        w, h = self._canvas_size
+        w = int(self._layout["w"])
+        h = int(self._layout["h"])
         steps = 28
         for i in range(steps):
             t = i / max(1, steps - 1)
@@ -1064,8 +1189,10 @@ class LauncherApp:
     def _draw_toast(self) -> None:
         if not self._toast_msg:
             return
+        assert self._layout is not None
         canvas = self.canvas
-        w, h = self._canvas_size
+        w = int(self._layout["w"])
+        h = int(self._layout["h"])
         tw = int(len(self._toast_msg) * 13 + 48)
         th = 34
         x1 = (w - tw) / 2
@@ -1079,6 +1206,7 @@ class LauncherApp:
         if self._layout is None:
             return
         geo = self._layout["form_geo"]
+        s = self._scale
         for key, rect in geo["entries"].items():
             win = self._entry_windows[key]
             pad = 12
@@ -1086,13 +1214,16 @@ class LauncherApp:
             if key == "password":
                 width -= 44
             self.canvas.coords(win, rect[0] + pad, rect[1] + 2)
-            self.canvas.itemconfigure(win, width=max(30, int(width)), height=34)
+            self.canvas.itemconfigure(
+                win, width=max(30, int(round(width * s))),
+                height=max(20, int(round(34 * s))))
             self.canvas.tag_raise(win)
         inner = self._log_inner_rect()
         iw, ih = inner[2] - inner[0], inner[3] - inner[1]
         self.canvas.coords(self._log_window, inner[0] + 10, inner[1] + 8)
-        self.canvas.itemconfigure(self._log_window, width=max(60, int(iw - 20)),
-                                  height=max(30, int(ih - 16)))
+        self.canvas.itemconfigure(
+            self._log_window, width=max(60, int(round((iw - 20) * s))),
+            height=max(30, int(round((ih - 16) * s))))
         self.canvas.tag_raise(self._log_window)
 
     # -- devices -----------------------------------------------------------
@@ -1199,7 +1330,9 @@ class LauncherApp:
         if self._layout is None:
             return
         x1, y1, x2, y2 = self._layout["device_list"]
-        if x1 <= event.x <= x2 and y1 <= event.y <= y2:
+        s = self._scale
+        ex, ey = event.x / s, event.y / s
+        if x1 <= ex <= x2 and y1 <= ey <= y2:
             step = -1 if event.delta > 0 else 1
             self._scroll_devices(step)
 
