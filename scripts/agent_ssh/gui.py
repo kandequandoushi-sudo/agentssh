@@ -293,6 +293,13 @@ class LauncherApp:
         self._load_initial_wallpaper()
 
         root.title("rsh 远程 SSH 启动器  v%s" % __version__)
+        try:
+            icon_path = _asset_path("assets/rsh.ico")
+            if os.path.isfile(icon_path):
+                root.iconbitmap(icon_path)
+                root.iconbitmap(default=icon_path)
+        except Exception:
+            pass
         root.geometry("1220x850")
         root.minsize(1080, 820)
         root.configure(bg="#0B2423")
