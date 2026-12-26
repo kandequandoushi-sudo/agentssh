@@ -6,7 +6,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.4.10**（见 [`CHANGELOG.md`](CHANGELOG.md)）
+当前版本：**1.4.10**（见 [`CHANGELOG.md`](docs/CHANGELOG.md)）
 
 图形启动器采用壁纸 + 磨砂玻璃三栏界面，内置默认壁纸；标题栏「更换壁纸」可换成本机任意 JPG / PNG / WebP / BMP / GIF 图片，设置保存在 `%USERPROFILE%\.rsh\ui.json`，「恢复默认」一键切回内置壁纸（自定义壁纸存放在 `%USERPROFILE%\.rsh\wallpapers\`）。
 
@@ -65,13 +65,13 @@ cd D:\path\to\agentssh-1.0.0
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-要求 Windows + Python 3.9+。`dist\wheels` 里的离线依赖只适配 **CPython 3.14**，其他版本安装时会回退到 PyPI（需要联网）。源码安装固定装到 `%USERPROFILE%\.rsh`。
+要求 Windows + Python 3.9+。`packaging\wheels` 里的离线依赖只适配 **CPython 3.14**，其他版本安装时会回退到 PyPI（需要联网）。源码安装固定装到 `%USERPROFILE%\.rsh`。
 
 ### 使用
 
 1. 双击桌面「rsh 启动器」（或安装目录下的 `rsh-gui.cmd`）；
 2. 选择已保存设备，或输入 IP / 用户名 / 密码，选权限模式，点「连接」；
-3. 保持窗口打开，让智能体读 [`AGENT_USAGE.md`](AGENT_USAGE.md) 后直接用 `rsh exec`。
+3. 保持窗口打开，让智能体读 [`AGENT_USAGE.md`](docs/AGENT_USAGE.md) 后直接用 `rsh exec`。
 
 ```powershell
 rsh list
@@ -99,7 +99,7 @@ rsh doctor --human
 
 ## 目录结构
 
-见 [`说明.md` 第八节](说明.md#八文件清单)。核心代码在 `scripts/agent_ssh/`。
+见 [`说明.md` 第八节](docs/说明.md#八文件清单)。文档统一放在 `docs/`，核心代码在 `scripts/agent_ssh/`。
 
 ## 测试
 
@@ -111,7 +111,7 @@ pwsh -File scripts\run_tests.ps1
 
 ## 安全
 
-请先读 [`SECURITY.md`](SECURITY.md)。一句话版本：
+请先读 [`SECURITY.md`](docs/SECURITY.md)。一句话版本：
 
 - 模式 1/2 是**策略层**防护，不是内核级沙箱；不可信代码请用容器/虚拟机。
 - 智能体始终看不到 SSH/sudo 密码明文（模式 4 的 sudo 密码仅存在于守护进程内存，且只对包含 sudo 段的命令生效，每条命令最多输入一次）。
@@ -122,7 +122,7 @@ pwsh -File scripts\run_tests.ps1
 ## 版本管理
 
 - 语义化版本：`MAJOR.MINOR.PATCH`，版本号唯一来源是 `scripts/agent_ssh/__init__.py`；
-- 每个版本对应一个 annotated tag（如 `v1.4.10`）和 `CHANGELOG.md` 条目；
+- 每个版本对应一个 annotated tag（如 `v1.4.10`）和 `docs/CHANGELOG.md` 条目；
 - 构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`、`*.exe`、`*.zip`）不进 Git。
 
 ## 许可证
@@ -131,7 +131,7 @@ pwsh -File scripts\run_tests.ps1
 
 - 你可以自由使用、修改、分发，包括商用；
 - 分发修改版或二进制时，必须同样以 GPLv3 提供源码并保留版权声明；
-- 安装包内附 [`SOURCE.txt`](SOURCE.txt)，指向对应源码仓库与版本标签；
-- 第三方组件仍遵循各自许可证，见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- 安装包内附 [`SOURCE.txt`](docs/SOURCE.txt)，指向对应源码仓库与版本标签；
+- 第三方组件仍遵循各自许可证，见 [`THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)。
 
 Copyright (c) 2026 agentssh contributors.

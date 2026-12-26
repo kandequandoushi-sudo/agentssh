@@ -64,15 +64,15 @@ Source: "stop-old-daemon.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "stop-old-daemon.ps1"; Flags: dontcopy
 Source: "uninstall-old.ps1"; Flags: dontcopy
 Source: "..\..\LICENSE"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "..\..\SOURCE.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\docs\SOURCE.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "..\..\README.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "..\..\SECURITY.md"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "..\..\CHANGELOG.md"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "..\..\AGENT_USAGE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "..\..\AGENT_GUIDE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "..\..\说明.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\docs\README.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\docs\SECURITY.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\docs\CHANGELOG.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\docs\THIRD_PARTY_NOTICES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\docs\AGENT_USAGE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\docs\AGENT_GUIDE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\docs\说明.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [InstallDelete]
 ; 清理旧版自制安装器留下的开始菜单组，避免出现两套快捷方式。

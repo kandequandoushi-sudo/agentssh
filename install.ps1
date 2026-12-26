@@ -6,7 +6,7 @@
 .DESCRIPTION
     * copies the scripts to %USERPROFILE%\.rsh\app (an ASCII-only path)
     * creates an isolated virtualenv in %USERPROFILE%\.rsh\venv
-    * installs paramiko from dist\wheels (offline) or PyPI (fallback)
+    * installs paramiko from packaging\wheels (offline) or PyPI (fallback)
     * writes rsh.cmd / rsh_mcp.cmd into %USERPROFILE%\.rsh\bin
     * appends that bin directory to the *user* PATH (undo: uninstall.ps1)
 
@@ -35,7 +35,7 @@ $HomeDir = Join-Path $env:USERPROFILE ".rsh"
 $AppDir  = Join-Path $HomeDir "app"
 $VenvDir = Join-Path $HomeDir "venv"
 $BinDir  = Join-Path $HomeDir "bin"
-$Wheels  = Join-Path $Root "dist\wheels"
+$Wheels  = Join-Path $Root "packaging\wheels"
 $VenvPy  = Join-Path $VenvDir "Scripts\python.exe"
 
 # --- locate a suitable Python ------------------------------------------------
@@ -74,7 +74,7 @@ if ([int]$parts[0] -lt 3 -or ([int]$parts[0] -eq 3 -and [int]$parts[1] -lt 9)) {
     Fail "需要 Python 3.9+，当前是 $PythonVer"
 }
 if ($PythonVer -ne "3.14") {
-    Write-Step "提示：dist\wheels 的离线包只适配 CPython 3.14；当前 $PythonVer 若离线安装失败会自动改用 PyPI"
+    Write-Step "提示：packaging\wheels 的离线包只适配 CPython 3.14；当前 $PythonVer 若离线安装失败会自动改用 PyPI"
 }
 
 # --- copy application --------------------------------------------------------
@@ -125,7 +125,7 @@ if (-not $paramikoOk) {
         Write-Step "改为从 PyPI 安装 paramiko"
         & $VenvPy -m pip install --disable-pip-version-check "paramiko>=5.0,<6"
     }
-    if ($LASTEXITCODE -ne 0) { Fail "paramiko 安装失败，请检查网络或 dist\wheels" }
+    if ($LASTEXITCODE -ne 0) { Fail "paramiko 安装失败，请检查网络或 packaging\wheels" }
 }
 
 # --- launchers ---------------------------------------------------------------

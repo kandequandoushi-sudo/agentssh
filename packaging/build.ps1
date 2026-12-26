@@ -141,10 +141,23 @@ Copy-Item -LiteralPath $exe -Destination (Join-Path $payload "bin\rsh.exe")
 Copy-Item -LiteralPath $guiExe -Destination (Join-Path $payload "bin\rsh-gui.exe")
 [System.IO.File]::WriteAllText((Join-Path $payload "version.txt"), $Version, (New-Object System.Text.UTF8Encoding($false)))
 
-foreach ($doc in @("README.md", "README.txt", "SECURITY.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "LICENSE", "SOURCE.txt", "AGENT_USAGE.md", "AGENT_GUIDE.md", "说明.md")) {
+$docSources = @(
+    "README.md",
+    "LICENSE",
+    "docs\README.txt",
+    "docs\SECURITY.md",
+    "docs\CHANGELOG.md",
+    "docs\THIRD_PARTY_NOTICES.md",
+    "docs\SOURCE.txt",
+    "docs\AGENT_USAGE.md",
+    "docs\AGENT_GUIDE.md",
+    "docs\说明.md"
+)
+foreach ($doc in $docSources) {
     $source = Join-Path $repo $doc
+    $docName = Split-Path -Leaf $doc
     if (Test-Path -LiteralPath $source) {
-        Copy-Item -LiteralPath $source -Destination (Join-Path $payload "docs\$doc")
+        Copy-Item -LiteralPath $source -Destination (Join-Path $payload "docs\$docName")
     }
 }
 

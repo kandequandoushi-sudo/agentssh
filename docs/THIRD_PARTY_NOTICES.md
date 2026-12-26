@@ -4,7 +4,7 @@
 
 ## 运行时依赖
 
-| 组件 | 版本（`dist/wheels`） | 许可证 | 用途 |
+| 组件 | 版本（`packaging/wheels`） | 许可证 | 用途 |
 |---|---|---|---|
 | [paramiko](https://github.com/paramiko/paramiko) | 5.1.0 | **LGPL-2.1-or-later** | SSH 客户端 |
 | [cryptography](https://github.com/pyca/cryptography) | 49.0.0 | Apache-2.0 或 BSD-3-Clause | 加密原语 |
@@ -43,4 +43,4 @@
 
 ## 许可证文本位置
 
-构建安装包时，建议把 `dist/wheels` 中各 wheel 内的 `LICENSE*` / `METADATA` 一并收进 `packaging/build/payload/licenses/`。当前 `packaging/build.ps1` 尚未自动收集，发布前请手动补齐。
+构建安装包时，建议把 `packaging/wheels` 中各 wheel 内的 `LICENSE*` / `METADATA` 一并收进 `packaging/build/payload/licenses/`。当前 `packaging/build.ps1` 尚未自动收集，发布前请手动补齐。

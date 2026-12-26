@@ -4,7 +4,7 @@
 > 只需要读本文件，按顺序照着做即可；`说明.md` 是给人看的背景资料，不用读。
 > **如果本机已经装过 rsh（`Get-Command rsh` 能找到，或 `%ProgramFiles%\rsh\rsh.exe`（旧版为 `%LOCALAPPDATA%\Programs\rsh\rsh.exe`）、`%USERPROFILE%\.rsh\bin\rsh.cmd` 存在），不要重装，改读 `AGENT_USAGE.md` 直接用。**
 >
-> **优先用标准安装包（1.4.1 起为 GPLv3 开源）**：双击 `Releases\<版本>\rsh-setup-<版本>.exe`，由用户自己阅读并接受 GPLv3 许可证、选择安装目录。安装包已自带 Python 与 paramiko，**不需要本机 Python，也不要再用 `install.ps1` 覆盖**。智能体不能替用户点“我接受协议”。
+> **优先用标准安装包（1.4.1 起为 GPLv3 开源）**：双击仓库根目录下的 `Releases\<版本>\rsh-setup-<版本>.exe`，由用户自己阅读并接受 GPLv3 许可证、选择安装目录。安装包已自带 Python 与 paramiko，**不需要本机 Python，也不要再用 `install.ps1` 覆盖**。智能体不能替用户点“我接受协议”。
 
 **一句话原理**：用户双击桌面「rsh 启动器」拉起一个前台守护进程，选择已保存设备或输入设备 IP/密码并选择权限模式；之后你每次只要跑一条本机命令（`rsh exec`），就能在远端执行命令并拿到 JSON 结果。远端会话是持久交互式 shell，`cd`、`export`、后台任务在多次调用之间都保留。**关闭启动器窗口 = 断开 SSH 并停止服务；默认密码不写盘（用户可选加密保存设备），且窗口会实时打印你的每条命令。**
 
@@ -15,16 +15,21 @@
 ## 0. 你拿到了什么
 
 ```
-<本文件所在目录>/
-  AGENT_GUIDE.md     ← 本文件
+<仓库根目录>/
+  README.md          ← 项目说明
+  LICENSE / SOURCE.txt ← GPLv3 许可证与对应源码地址
   启动rsh.cmd        ← 用户双击入口（仅源码布局；安装包版在安装目录与开始菜单）
   install.ps1        ← 源码安装（仅当没有安装包时使用）
   uninstall.ps1      ← 源码安装的卸载/还原
-  LICENSE / SOURCE.txt ← GPLv3 许可证与对应源码地址
+  docs/
+    AGENT_GUIDE.md   ← 本文件（智能体安装+使用说明）
+    AGENT_USAGE.md   ← 已装好机器用的使用说明
+    说明.md / SECURITY.md / CHANGELOG.md / README.txt / THIRD_PARTY_NOTICES.md
   Releases/<版本>/   ← 预构建安装包 rsh-setup-<版本>.exe（若仓库/发布页提供）
-  packaging/         ← 打包脚本（build-inno.ps1 正式发布，inno/rsh.iss 向导定义）
+  packaging/
+    build-inno.ps1   ← 正式发布：PyInstaller + Inno Setup（inno/rsh.iss 向导定义）
+    wheels/          ← 离线 paramiko 依赖（Windows x64 / CPython 3.14；其他版本需联网）
   scripts/           ← 程序本体（rsh.py / launcher.py / rsh_mcp.py / agent_ssh/）
-  dist/wheels/       ← 离线 paramiko 依赖（Windows x64 / CPython 3.14；其他版本需联网）
   tests/             ← 自测脚本（可选）
 ```
 
@@ -96,7 +101,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Python "<pyth
 
 1. 复制 `scripts/` → `%USERPROFILE%\.rsh\app`；
 2. 建虚拟环境 `%USERPROFILE%\.rsh\venv`；
-3. 优先用 `dist\wheels` 离线装 paramiko，失败再走 PyPI（wheels 只适配 CPython 3.14，其他版本会直接走 PyPI）；
+3. 优先用 `packaging\wheels` 离线装 paramiko，失败再走 PyPI（wheels 只适配 CPython 3.14，其他版本会直接走 PyPI）；
 4. 生成 `%USERPROFILE%\.rsh\bin\rsh.cmd`、`rsh_mcp.cmd`、`启动rsh.cmd`、`rsh-start.cmd`；
 5. 把 `%USERPROFILE%\.rsh\bin` 追加到**用户 PATH**（只改 HKCU 的 Path，可还原）；
 6. 跑 `rsh doctor` 自检。重装/升级时脚本会自动停掉正在运行的守护进程。
@@ -106,7 +111,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Python "<pyth
 | 报错 | 处理 |
 |---|---|
 | `找不到 Python 3` | 用 `-Python "真实路径"` 重试 |
-| `paramiko 安装失败` | 看 `dist\wheels` 是否被拷全；换与本机同版本的 Python（wheels 是 win_amd64/cp314），或联网后手动 `pip install paramiko` |
+| `paramiko 安装失败` | 看 `packaging\wheels` 是否被拷全；换与本机同版本的 Python（wheels 是 win_amd64/cp314），或联网后手动 `pip install paramiko` |
 | `无法加载文件 ... 因为在此系统上禁止运行脚本` | 命令前加 `powershell -NoProfile -ExecutionPolicy Bypass -File ...` |
 | 中文路径报错 | 整个文件夹复制到 `C:\agentssh` 再装 |
 
