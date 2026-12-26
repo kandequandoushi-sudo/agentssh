@@ -1,9 +1,13 @@
-"""Graphical launcher (Tkinter) for agentssh — card-style UI.
+"""Graphical launcher (Tkinter) for agentssh — glass-style UI.
 
 Double-click ``启动rsh.cmd`` → this window.  Pick a saved device on the left
 (or fill in IP / user / password) and press **连接**; the daemon then runs in a
 background thread of this process and every agent request is printed live in
 the audit panel.  Closing the window disconnects SSH and stops the daemon.
+
+The window paints the wallpaper with a frosted-glass layout; the default
+wallpaper is bundled in ``agent_ssh/assets`` and the user can pick their own
+from the header (stored in ``%USERPROFILE%\\.rsh\\ui.json`` + wallpapers/).
 
 The console launcher (``rsh start --console``) is kept as a fallback.
 """
@@ -16,27 +20,33 @@ import queue
 import sys
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 import traceback
-from tkinter import messagebox, ttk
-from typing import Any, Dict, List, Optional
+from tkinter import filedialog, messagebox
+from typing import Any, Dict, List, Optional, Tuple
+
+try:  # Pillow is bundled in the packaged executables; optional for source runs
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageTk
+
+    _PIL_OK = True
+except Exception:  # pragma: no cover - exercised only on Pillow-less installs
+    _PIL_OK = False
 
 from . import __version__, client, devices, util
 from .daemon import Daemon
 from .form import parse_form
-from .ssh_session import SessionError
+from .ssh_session import SessionError  # noqa: F401  (kept for callers)
 
 # -- palette -----------------------------------------------------------------
-BG = "#F2F4F8"
-CARD = "#FFFFFF"
-BORDER = "#E3E8EF"
-TEXT = "#1F2937"
-MUTED = "#6B7280"
-ACCENT = "#2563EB"
-ACCENT_DARK = "#1D4ED8"
-ACCENT_SOFT = "#EFF4FF"
-OK = "#15803D"
-WARN = "#B45309"
-ERR = "#B91C1C"
+INK = "#173B38"
+MUTED = "#5C7C76"
+ACCENT = "#168779"
+ACCENT_DARK = "#0E6B60"
+ACCENT_SOFT = "#E4F5EF"
+GOLD = "#C9A15B"
+OK = "#16845F"
+WARN = "#B37628"
+ERR = "#B8484C"
 
 FONT = "Microsoft YaHei UI"
 MONO = "Consolas"
@@ -48,32 +58,82 @@ MODE_DESC = {
     3: "受控：所有命令都能跑，唯独 sudo 需要你在自己的终端执行 rsh unlock 手动输密码。日常运维推荐。",
     4: "完全：所有命令都能跑，sudo 密码由程序自动输入（仅当命令包含 sudo 段时，每条命令最多输入一次）。只建议用在测试机 / 虚拟机。",
 }
+MODE_BADGE = {
+    1: ("#E8F2FC", "#2C6BA8"),
+    2: ("#FBF2E4", "#9A641C"),
+    3: ("#E2F5EF", "#117A69"),
+    4: ("#FCEBEC", "#AE444B"),
+}
+
+# -- small pure helpers ------------------------------------------------------
+def _asset_path(rel: str) -> str:
+    """Locate a bundled asset in source runs and in PyInstaller onefile runs."""
+    parts = [p for p in rel.replace("\\", "/").split("/") if p]
+    candidates: List[str] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "agent_ssh", *parts))
+        candidates.append(os.path.join(meipass, *parts))
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), *parts))
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+    return candidates[-1]
 
 
-# -- small widgets -----------------------------------------------------------
-def card(parent: tk.Widget, **kwargs: Any) -> tk.Frame:
-    frame = tk.Frame(parent, bg=CARD, highlightbackground=BORDER,
-                     highlightthickness=1, bd=0, **kwargs)
-    return frame
+def _elide(text: str, max_chars: int) -> str:
+    text = " ".join(str(text).split())
+    if max_chars <= 1:
+        return text
+    return text if len(text) <= max_chars else text[: max_chars - 1] + "…"
 
 
-def section_title(parent: tk.Widget, text: str) -> tk.Label:
-    return tk.Label(parent, text=text, bg=CARD, fg=MUTED, font=(FONT, 9, "bold"), anchor="w")
+def _round_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float,
+                radius: float, **kwargs: Any) -> int:
+    r = max(0.0, min(float(radius), abs(x2 - x1) / 2.0, abs(y2 - y1) / 2.0))
+    points = [
+        x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+        x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+        x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+    ]
+    return canvas.create_polygon(points, smooth=True, splinesteps=24, **kwargs)
 
 
-def flat_button(parent: tk.Widget, text: str, command, primary: bool = True,
-                width: int = 0) -> tk.Button:
-    bg = ACCENT if primary else "#F1F4F9"
-    fg = "#FFFFFF" if primary else TEXT
-    active_bg = ACCENT_DARK if primary else "#E5EAF2"
-    active_fg = "#FFFFFF" if primary else TEXT
-    return tk.Button(
-        parent, text=text, command=command, bg=bg, fg=fg,
-        activebackground=active_bg, activeforeground=active_fg,
-        disabledforeground="#A6AEB9", relief="flat", bd=0,
-        padx=16, pady=7, width=width, cursor="hand2",
-        font=(FONT, 10, "bold" if primary else "normal"),
-    )
+def _rounded_mask(size: Tuple[int, int], radius: int) -> "Image.Image":
+    width, height = max(1, int(size[0])), max(1, int(size[1]))
+    mask = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, width - 1, height - 1), radius=radius, fill=255)
+    return mask
+
+
+def _open_image(path: str) -> Optional["Image.Image"]:
+    """Load a wallpaper as RGB, honouring EXIF rotation and alpha transparency."""
+    if not _PIL_OK:
+        return None
+    try:
+        with Image.open(path) as im:
+            try:
+                im = ImageOps.exif_transpose(im)
+            except Exception:
+                pass
+            if getattr(im, "is_animated", False):
+                try:
+                    im.seek(0)
+                except Exception:
+                    pass
+            has_alpha = im.mode in ("RGBA", "LA") or "transparency" in im.info
+            if has_alpha:
+                rgba = im.convert("RGBA")
+                background = Image.new("RGBA", rgba.size, (10, 35, 34, 255))
+                rgb = Image.alpha_composite(background, rgba).convert("RGB")
+            else:
+                rgb = im.convert("RGB")
+            if max(rgb.size) > 3840:
+                rgb.thumbnail((3840, 3840), Image.LANCZOS)
+            return rgb.copy()
+    except Exception:
+        return None
 
 
 class LauncherApp:
@@ -91,44 +151,39 @@ class LauncherApp:
         self.pending_save_password = True
         self.pending_name = ""
 
+        self.connect_enabled = True
+        self.stop_enabled = False
+        self.status_text = "未连接：选择左侧设备，或填写信息后点“连接”"
+        self.status_level = "info"
+        self.focus_key: Optional[str] = None
+        self.device_scroll = 0
+        self._show_pass = False
+
+        self._seq = 0
+        self._layout: Optional[Dict[str, Any]] = None
+        self._canvas_size: Tuple[int, int] = (0, 0)
+        self._resize_job: Optional[str] = None
+        self._pending_size: Optional[Tuple[int, int]] = None
+        self._bg_photo: Optional["ImageTk.PhotoImage"] = None
+        self._toast_msg: Optional[str] = None
+        self._toast_serial = 0
+        self._entry_windows: Dict[str, int] = {}
+        self.entries: Dict[str, tk.Entry] = {}
+        self._log_window: int = 0
+        self._fonts: Dict[tuple, "tkfont.Font"] = {}
+
+        self._ui_settings = self._read_ui_settings()
+        self._wallpaper_custom = False
+        self._wallpaper_path = _asset_path("assets/wallpaper.jpg")
+        self._wallpaper_pil: Optional["Image.Image"] = None
+        self._load_initial_wallpaper()
+
         root.title("rsh 远程 SSH 启动器  v%s" % __version__)
-        root.geometry("1060x780")
-        root.minsize(940, 700)
-        root.configure(bg=BG)
+        root.geometry("1220x850")
+        root.minsize(1080, 820)
+        root.configure(bg="#0B2423")
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
-        self._init_style()
-        self._build()
-        self.refresh_devices()
-        self.root.after(120, self._pump)
-
-    # -- theme -------------------------------------------------------------
-    def _init_style(self) -> None:
-        style = ttk.Style(self.root)
-        try:
-            style.theme_use("clam")
-        except tk.TclError:
-            pass
-        style.configure(".", font=(FONT, 10), background=CARD, foreground=TEXT)
-        style.configure("TEntry", fieldbackground="#FBFCFE", bordercolor=BORDER,
-                        lightcolor=BORDER, darkcolor=BORDER, padding=5,
-                        relief="flat")
-        style.map("TEntry", bordercolor=[("focus", ACCENT)])
-        style.configure("Treeview", background=CARD, fieldbackground=CARD,
-                        foreground=TEXT, rowheight=30, borderwidth=0,
-                        font=(FONT, 10))
-        style.configure("Treeview.Heading", background="#F7F9FC", foreground=MUTED,
-                        relief="flat", font=(FONT, 9, "bold"), padding=(6, 6))
-        style.map("Treeview.Heading", background=[("active", "#F7F9FC")])
-        style.map("Treeview", background=[("selected", "#E3EDFF")],
-                  foreground=[("selected", ACCENT_DARK)])
-        style.configure("TScrollbar", background="#DDE3EC", troughcolor=CARD,
-                        bordercolor=CARD, arrowcolor=MUTED, relief="flat")
-        style.configure("TCheckbutton", background=CARD, foreground=TEXT)
-        style.map("TCheckbutton", background=[("active", CARD)])
-
-    # -- layout ------------------------------------------------------------
-    def _build(self) -> None:
         self.var_name = tk.StringVar()
         self.var_host = tk.StringVar()
         self.var_port = tk.StringVar(value="22")
@@ -141,218 +196,921 @@ class LauncherApp:
         self.var_remember = tk.BooleanVar(value=False)
         self.var_save_pass = tk.BooleanVar(value=False)
 
-        self._build_header()
+        self.canvas = tk.Canvas(root, bg="#0B2423", highlightthickness=0,
+                                bd=0, relief="flat")
+        self.canvas.pack(fill="both", expand=True)
+        self._build_widgets()
+        self._bind_events()
+        self.root.update_idletasks()
+        w = self.canvas.winfo_width()
+        h = self.canvas.winfo_height()
+        if w < 200 or h < 200:
+            w, h = 1220, 850
+        self._apply_canvas_size(w, h)
+        self.root.after(120, self._pump)
 
-        body = tk.Frame(self.root, bg=BG)
-        body.pack(fill="both", expand=True, padx=18, pady=(14, 0))
-        body.columnconfigure(0, weight=0, minsize=392)
-        body.columnconfigure(1, weight=1)
-        body.rowconfigure(0, weight=1)
+    # -- wallpaper settings -------------------------------------------------
+    def _read_ui_settings(self) -> Dict[str, Any]:
+        data = util.read_json(util.app_path("ui.json"), {})
+        return dict(data) if isinstance(data, dict) else {}
 
-        self._build_device_panel(body)
-        self._build_form_panel(body)
-        self._build_log_panel()
+    def _load_initial_wallpaper(self) -> None:
+        if not _PIL_OK:
+            return
+        default_path = _asset_path("assets/wallpaper.jpg")
+        self._wallpaper_path = default_path
+        setting = self._ui_settings.get("wallpaper")
+        if isinstance(setting, str) and setting.strip():
+            candidate = setting if os.path.isabs(setting) else os.path.join(
+                util.app_home(), setting)
+            img = _open_image(candidate)
+            if img is not None:
+                self._wallpaper_pil = img
+                self._wallpaper_path = candidate
+                self._wallpaper_custom = True
+                return
+        self._wallpaper_pil = _open_image(default_path)
 
-        self.root.bind("<Return>", lambda _e: self.on_connect())
+    def choose_wallpaper(self) -> None:
+        if not _PIL_OK:
+            messagebox.showwarning(
+                "更换壁纸", "当前环境缺少图片处理组件（Pillow），无法导入自定义壁纸。")
+            return
+        path = filedialog.askopenfilename(
+            parent=self.root, title="选择壁纸图片",
+            filetypes=[("图片文件", "*.jpg *.jpeg *.png *.webp *.bmp *.gif"),
+                       ("所有文件", "*.*")])
+        if not path:
+            return
+        img = _open_image(path)
+        if img is None:
+            messagebox.showerror(
+                "无法使用这张壁纸",
+                "这张图片无法读取或格式不受支持。\n请选择 JPG / PNG / WebP / BMP / GIF 图片。")
+            return
+        target = ""
+        try:
+            wall_dir = util.ensure_dir(util.app_path("wallpapers"))
+            target = os.path.join(wall_dir, "custom.jpg")
+            tmp = target + ".tmp"
+            img.save(tmp, format="JPEG", quality=94, optimize=True, progressive=True)
+            os.replace(tmp, target)
+        except Exception as exc:
+            try:
+                if target and os.path.exists(target + ".tmp"):
+                    os.remove(target + ".tmp")
+            except OSError:
+                pass
+            messagebox.showerror("保存壁纸失败", "无法保存自定义壁纸：%s" % exc)
+            return
+        try:
+            self._ui_settings = self._read_ui_settings()
+            self._ui_settings["wallpaper"] = os.path.join("wallpapers", "custom.jpg")
+            util.write_json(util.app_path("ui.json"), self._ui_settings)
+        except Exception as exc:
+            messagebox.showerror("保存设置失败", "壁纸已载入，但保存设置时出错：%s" % exc)
+        self._wallpaper_pil = img
+        self._wallpaper_custom = True
+        self._wallpaper_path = target
+        self._refresh_after_wallpaper_change()
+        self._show_toast("已更换壁纸 · 下次打开会自动使用")
 
-    def _build_header(self) -> None:
-        header = tk.Frame(self.root, bg=CARD)
-        header.pack(fill="x")
-        inner = tk.Frame(header, bg=CARD, padx=22, pady=14)
-        inner.pack(fill="x")
-        left = tk.Frame(inner, bg=CARD)
-        left.pack(side="left")
-        tk.Label(left, text="rsh 远程 SSH 启动器", bg=CARD, fg=TEXT,
-                 font=(FONT, 16, "bold")).pack(anchor="w")
-        tk.Label(left, text="每次由你亲自连接 · 智能体的每条命令实时可见 · 关窗即断开",
-                 bg=CARD, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(3, 0))
-        tk.Label(inner, text="v%s" % __version__, bg=ACCENT_SOFT, fg=ACCENT,
-                 font=(FONT, 9, "bold"), padx=10, pady=3).pack(side="right")
-        tk.Frame(self.root, bg=BORDER, height=1).pack(fill="x")
+    def reset_wallpaper(self) -> None:
+        if not self._wallpaper_custom:
+            self._show_toast("当前已是默认壁纸")
+            return
+        try:
+            self._ui_settings = self._read_ui_settings()
+            self._ui_settings.pop("wallpaper", None)
+            util.write_json(util.app_path("ui.json"), self._ui_settings)
+        except Exception as exc:
+            messagebox.showerror("保存设置失败", "无法更新壁纸设置：%s" % exc)
+            return
+        try:
+            os.remove(util.app_path("wallpapers", "custom.jpg"))
+        except OSError:
+            pass
+        default_path = _asset_path("assets/wallpaper.jpg")
+        self._wallpaper_pil = _open_image(default_path) if _PIL_OK else None
+        self._wallpaper_path = default_path
+        self._wallpaper_custom = False
+        self._refresh_after_wallpaper_change()
+        self._show_toast("已恢复默认壁纸")
 
-    def _build_device_panel(self, parent: tk.Widget) -> None:
-        panel = card(parent)
-        panel.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
-        panel.rowconfigure(1, weight=1)
-        panel.columnconfigure(0, weight=1)
-        mine = tk.Frame(panel, bg=CARD, padx=14, pady=12)
-        mine.grid(row=0, column=0, sticky="ew")
-        tk.Label(mine, text="已保存设备", bg=CARD, fg=TEXT,
-                 font=(FONT, 11, "bold")).pack(side="left")
+    def _refresh_after_wallpaper_change(self) -> None:
+        if self._layout is not None:
+            self._render_background()
+            self._redraw_ui()
+            self._position_widgets()
 
-        tree_wrap = tk.Frame(panel, bg=CARD, padx=14, pady=2)
-        tree_wrap.grid(row=1, column=0, sticky="nsew")
-        tree_wrap.rowconfigure(0, weight=1)
-        tree_wrap.columnconfigure(0, weight=1)
-        self.tree = ttk.Treeview(tree_wrap, columns=("name", "target", "mode"),
-                                 show="headings", style="Treeview", height=10)
-        self.tree.heading("name", text="名称", anchor="w")
-        self.tree.heading("target", text="地址", anchor="w")
-        self.tree.heading("mode", text="模式", anchor="w")
-        self.tree.column("name", width=104, anchor="w", stretch=True)
-        self.tree.column("target", width=186, anchor="w", stretch=True)
-        self.tree.column("mode", width=60, anchor="w", stretch=False)
-        bar = ttk.Scrollbar(tree_wrap, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=bar.set)
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        bar.grid(row=0, column=1, sticky="ns")
-        self.tree.bind("<<TreeviewSelect>>", self.on_select_device)
-        self.tree.bind("<Double-1>", lambda _e: self.on_connect())
+    def _show_toast(self, msg: str) -> None:
+        self._toast_msg = msg
+        self._toast_serial += 1
+        token = self._toast_serial
+        if self._layout is not None:
+            self._redraw_ui()
+            self._position_widgets()
 
-        foot = tk.Frame(panel, bg=CARD, padx=14, pady=12)
-        foot.grid(row=2, column=0, sticky="ew")
-        flat_button(foot, "＋ 新建", self.on_new, primary=False).pack(side="left")
-        flat_button(foot, "删除", self.on_delete, primary=False).pack(side="left", padx=8)
-        hint = tk.Label(panel, text="双击设备可直接连接；勾选“保存密码”后无需再输。",
-                        bg=CARD, fg=MUTED, font=(FONT, 8), wraplength=300, justify="left")
-        hint.grid(row=3, column=0, sticky="w", padx=14, pady=(0, 12))
+        def clear() -> None:
+            if self._toast_serial == token:
+                self._toast_msg = None
+                if self._layout is not None:
+                    self._redraw_ui()
+                    self._position_widgets()
 
-    def _build_form_panel(self, parent: tk.Widget) -> None:
-        panel = card(parent)
-        panel.grid(row=0, column=1, sticky="nsew")
-        panel.columnconfigure(0, weight=1)
+        try:
+            self.root.after(2800, clear)
+        except Exception:
+            pass
 
-        form = tk.Frame(panel, bg=CARD, padx=18, pady=14)
-        form.grid(row=0, column=0, sticky="nsew")
-        form.columnconfigure(0, weight=1)
+    # -- widgets / bindings -------------------------------------------------
+    def _build_widgets(self) -> None:
+        entry_opts = dict(
+            relief="flat", bd=0, highlightthickness=0, font=(FONT, 10),
+            bg="#FFFFFF", fg=INK, insertbackground=ACCENT,
+            selectbackground="#BFE8DD", selectforeground=INK,
+            disabledbackground="#EEF5F3", disabledforeground="#8FA9A3",
+        )
+        for key, var in (
+            ("name", self.var_name),
+            ("port", self.var_port),
+            ("host", self.var_host),
+            ("user", self.var_user),
+            ("password", self.var_pass),
+            ("root", self.var_root),
+        ):
+            ent = tk.Entry(self.canvas, textvariable=var, **entry_opts)
+            if key == "password":
+                ent.configure(show="*")
+            ent.bind("<FocusIn>", lambda _e, k=key: self._on_entry_focus(k))
+            ent.bind("<FocusOut>", lambda _e, k=key: self._on_entry_blur(k))
+            self._entry_windows[key] = self.canvas.create_window(
+                -2000, -2000, anchor="nw", window=ent)
+            self.entries[key] = ent
+        self._sync_root_entry()
 
-        # 设备
-        section_title(form, "设备").grid(row=0, column=0, sticky="w")
-        fields = tk.Frame(form, bg=CARD)
-        fields.grid(row=1, column=0, sticky="ew", pady=(6, 0))
-        fields.columnconfigure(1, weight=1)
-        fields.columnconfigure(3, weight=0)
-        self._field(fields, 0, 0, "名称（可选）", self.var_name)
-        self._field(fields, 0, 2, "SSH 端口", self.var_port, narrow=True)
-        self._field(fields, 1, 0, "设备 IP / 主机名", self.var_host, span=3)
-        self._field(fields, 2, 0, "登录用户名", self.var_user, span=3)
-
-        # 认证
-        section_title(form, "认证").grid(row=2, column=0, sticky="w", pady=(14, 0))
-        auth = tk.Frame(form, bg=CARD)
-        auth.grid(row=3, column=0, sticky="ew", pady=(6, 0))
-        auth.columnconfigure(1, weight=1)
-        tk.Label(auth, text="密码", bg=CARD, fg=TEXT, font=(FONT, 10), anchor="w",
-                 width=13).grid(row=0, column=0, sticky="w")
-        self.entry_pass = ttk.Entry(auth, textvariable=self.var_pass, show="*")
-        self.entry_pass.grid(row=0, column=1, sticky="ew", padx=(4, 14))
-        self._check(auth, "保存密码到本机（加密）", self.var_save_pass).grid(
-            row=0, column=2, sticky="e")
-
-        # 模式
-        section_title(form, "权限模式（智能体本次的权限上限）").grid(row=4, column=0, sticky="w", pady=(14, 0))
-        modes = tk.Frame(form, bg=CARD)
-        modes.grid(row=5, column=0, sticky="ew", pady=(6, 0))
-        for index, value in enumerate((1, 2, 3, 4)):
-            tk.Radiobutton(
-                modes, text=MODE_SHORT[value], value=value, variable=self.var_mode,
-                command=self.on_mode_change, bg=CARD, fg=TEXT, selectcolor="#FFFFFF",
-                activebackground=CARD, activeforeground=ACCENT_DARK, bd=0,
-                font=(FONT, 10), padx=2, cursor="hand2",
-            ).grid(row=0, column=index, sticky="w", padx=(0, 18))
-        tk.Label(form, textvariable=self.var_mode_desc, bg=CARD, fg=MUTED,
-                 font=(FONT, 9), wraplength=520, justify="left").grid(
-            row=6, column=0, sticky="w", pady=(4, 0))
-
-        root_row = tk.Frame(form, bg=CARD)
-        root_row.grid(row=7, column=0, sticky="ew", pady=(8, 0))
-        root_row.columnconfigure(1, weight=1)
-        tk.Label(root_row, text="模式2 工作目录", bg=CARD, fg=TEXT,
-                 font=(FONT, 10), width=13, anchor="w").grid(row=0, column=0, sticky="w")
-        self.entry_root = ttk.Entry(root_row, textvariable=self.var_root)
-        self.entry_root.grid(row=0, column=1, sticky="ew")
-
-        self._check(form, "记住这台设备（下次从左侧直接选）", self.var_remember).grid(
-            row=8, column=0, sticky="w", pady=(10, 0))
-
-        # action bar
-        tk.Frame(panel, bg=BORDER, height=1).grid(row=1, column=0, sticky="ew")
-        bar = tk.Frame(panel, bg=CARD, padx=18, pady=12)
-        bar.grid(row=2, column=0, sticky="ew")
-        self.btn_connect = flat_button(bar, "连接", self.on_connect, primary=True)
-        self.btn_connect.pack(side="left")
-        self.btn_stop = flat_button(bar, "断开并停止", self.on_disconnect, primary=False)
-        self.btn_stop.configure(state="disabled")
-        self.btn_stop.pack(side="left", padx=10)
-        self.status = tk.StringVar(value="未连接：选择左侧设备，或填写信息后点“连接”")
-        self.status_label = tk.Label(bar, textvariable=self.status, bg=CARD, fg=MUTED,
-                                     font=(FONT, 9), anchor="w", justify="left")
-        self.status_label.pack(side="left", padx=(14, 0), fill="x", expand=True)
-
-        self.on_mode_change()
-
-    def _field(self, parent: tk.Widget, row: int, column: int, label: str,
-               variable: tk.StringVar, narrow: bool = False, span: int = 1) -> None:
-        tk.Label(parent, text=label, bg=CARD, fg=TEXT, font=(FONT, 10),
-                 anchor="w", width=13).grid(row=row, column=column, sticky="w", pady=4)
-        entry = ttk.Entry(parent, textvariable=variable, width=10 if narrow else 24)
-        if span > 1:
-            entry.grid(row=row, column=column + 1, columnspan=span, sticky="ew",
-                       padx=(4, 0), pady=4)
-        else:
-            entry.grid(row=row, column=column + 1, sticky="w" if narrow else "ew",
-                       padx=(4, 16 if narrow else 0), pady=4)
-
-    def _check(self, parent: tk.Widget, text: str, variable: tk.BooleanVar) -> tk.Checkbutton:
-        return tk.Checkbutton(parent, text=text, variable=variable, bg=CARD, fg=TEXT,
-                              activebackground=CARD, activeforeground=TEXT,
-                              selectcolor="#FFFFFF", bd=0, highlightthickness=0,
-                              font=(FONT, 10), cursor="hand2", anchor="w")
-
-    def _build_log_panel(self) -> None:
-        wrap = card(self.root)
-        wrap.pack(fill="both", expand=True, padx=18, pady=(14, 16))
-        head = tk.Frame(wrap, bg=CARD, padx=14, pady=10)
-        head.pack(fill="x")
-        tk.Label(head, text="智能体活动", bg=CARD, fg=TEXT,
-                 font=(FONT, 11, "bold")).pack(side="left")
-        tk.Label(head, text="实时审计 · 同时写入 %s" % util.log_path(), bg=CARD, fg=MUTED,
-                 font=(FONT, 8)).pack(side="left", padx=10)
-        tk.Button(head, text="清空", command=self.clear_log, bg=CARD, fg=MUTED,
-                  activebackground=CARD, relief="flat", bd=0, cursor="hand2",
-                  font=(FONT, 9)).pack(side="right")
-
-        holder = tk.Frame(wrap, bg="#0F172A")
-        holder.pack(fill="both", expand=True)
-        self.log = tk.Text(holder, height=11, bg="#0F172A", fg="#DCE5F1",
-                           insertbackground="#DCE5F1", relief="flat", bd=0,
-                           font=(MONO, 9), padx=12, pady=10, wrap="word",
-                           state="disabled")
-        scroll = ttk.Scrollbar(holder, orient="vertical", command=self.log.yview)
-        self.log.configure(yscrollcommand=scroll.set)
-        self.log.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-        self.log.tag_configure("info", foreground="#93A4BC")
-        self.log.tag_configure("ok", foreground="#7EE2A8")
-        self.log.tag_configure("warn", foreground="#F5C26B")
-        self.log.tag_configure("err", foreground="#FF9B9B")
-        self.log.tag_configure("muted", foreground="#64748B")
-
+        self.log = tk.Text(
+            self.canvas, height=6, bg="#0A2223", fg="#B8D8D1",
+            insertbackground="#B8D8D1", relief="flat", bd=0,
+            highlightthickness=0, font=(MONO, 9), padx=4, pady=4,
+            wrap="word", state="disabled", cursor="xterm")
+        self.log.tag_configure("info", foreground="#B8D8D1")
+        self.log.tag_configure("ok", foreground="#86EBB9")
+        self.log.tag_configure("warn", foreground="#F7CE84")
+        self.log.tag_configure("err", foreground="#FFA3A8")
+        self.log.tag_configure("muted", foreground="#6F958E")
+        self._log_window = self.canvas.create_window(
+            -2000, -2000, anchor="nw", window=self.log)
         self.append_log("就绪。连接成功后，智能体的 exec / put / get 等操作会实时显示在这里。", "muted")
+
+    def _bind_events(self) -> None:
+        self.root.bind("<Return>", lambda _e: self.on_connect())
+        self.canvas.bind("<Configure>", self._on_configure)
+        self.canvas.bind("<MouseWheel>", self._on_mousewheel)
+
+    def _sync_root_entry(self) -> None:
+        if not hasattr(self, "entries"):
+            return
+        try:
+            mode = int(self.var_mode.get())
+        except (TypeError, ValueError):
+            mode = 3
+        state = "normal" if mode == 2 else "disabled"
+        if str(self.entries["root"].cget("state")) != state:
+            self.entries["root"].configure(state=state)
+
+    def _measure_text(self, text: str, font_spec: tuple) -> int:
+        font = self._fonts.get(font_spec)
+        if font is None:
+            font = tkfont.Font(font=font_spec)
+            self._fonts[font_spec] = font
+        return int(font.measure(text))
+
+    def _elide_px(self, text: str, font_spec: tuple, max_px: float) -> str:
+        text = " ".join(str(text).split())
+        limit = int(max_px)
+        if limit <= 0:
+            return "…"
+        if self._measure_text(text, font_spec) <= limit:
+            return text
+        ell = "…"
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if self._measure_text(text[:mid] + ell, font_spec) <= limit:
+                lo = mid
+            else:
+                hi = mid - 1
+        return text[:lo] + ell
+
+    def _on_entry_focus(self, key: str) -> None:
+        if self.focus_key == key:
+            return
+        self.focus_key = key
+        if self._layout is not None:
+            self._redraw_ui()
+            self._position_widgets()
+
+    def _on_entry_blur(self, key: str) -> None:
+        if self.focus_key == key:
+            self.focus_key = None
+            if self._layout is not None:
+                self._redraw_ui()
+                self._position_widgets()
+
+    # -- layout -------------------------------------------------------------
+    def _compute_form_geometry(self, rect: Tuple[float, float, float, float]) -> Dict[str, Any]:
+        x1, y1, x2, y2 = rect
+        pad = 24
+        il = x1 + pad
+        ir = x2 - pad
+        iw = ir - il
+        entry_h = 38
+        port_w = 124
+        row1_label, row1_entry = y1 + 58, y1 + 76
+        row2_label, row2_entry = y1 + 132, y1 + 150
+        row3_label, row3_entry = y1 + 206, y1 + 224
+        row4_label, row4_entry = y1 + 280, y1 + 298
+        mode_label = y1 + 356
+        pills_y, pills_h = y1 + 374, 40
+        desc_y, desc_h = y1 + 424, 68
+        row5_label, row5_entry = y1 + 512, y1 + 530
+        entries = {
+            "name": (il, row1_entry, ir - port_w - 14, row1_entry + entry_h),
+            "port": (ir - port_w, row1_entry, ir, row1_entry + entry_h),
+            "host": (il, row2_entry, ir, row2_entry + entry_h),
+            "user": (il, row3_entry, ir, row3_entry + entry_h),
+            "password": (il, row4_entry, ir, row4_entry + entry_h),
+            "root": (il, row5_entry, ir, row5_entry + entry_h),
+        }
+        labels = {
+            "name": (il, row1_label), "port": (ir - port_w, row1_label),
+            "host": (il, row2_label), "user": (il, row3_label),
+            "password": (il, row4_label), "mode": (il, mode_label),
+            "root": (il, row5_label),
+        }
+        check_font = (FONT, 9)
+        save_text = "保存密码到本机（加密）"
+        remember_text = "记住这台设备"
+        checks = {
+            "save": (ir - 28 - self._measure_text(save_text, check_font), row4_label),
+            "remember": (ir - 28 - self._measure_text(remember_text, check_font), row5_label),
+        }
+        pill_gap = 8
+        pill_w = (iw - 3 * pill_gap) // 4
+        mode_pills = [
+            (il + i * (pill_w + pill_gap), pills_y,
+             il + i * (pill_w + pill_gap) + pill_w, pills_y + pills_h)
+            for i in range(4)
+        ]
+        actions_h = 44
+        actions_y = y2 - 82
+        return {
+            "rect": rect,
+            "title": (il, y1 + 24),
+            "tag_pill": (ir - 116, y1 + 12, ir, y1 + 38),
+            "labels": labels,
+            "entries": entries,
+            "checks": checks,
+            "mode_pills": mode_pills,
+            "desc": (il, desc_y, ir, desc_y + desc_h),
+            "status": (il, actions_y - 50, ir, actions_y - 10),
+            "connect": (il, actions_y, ir - 150, actions_y + actions_h),
+            "stop": (ir - 138, actions_y, ir, actions_y + actions_h),
+            "footer": (ir, y2 - 20),
+        }
+
+    def _compute_layout(self, w: int, h: int) -> Dict[str, Any]:
+        margin = 22 if w >= 1120 else 16
+        header_h = 66
+        gap = 14
+        top, bottom = header_h, h - margin
+        content_h = max(100, bottom - top)
+        left_w = max(278, min(318, int(w * 0.255)))
+        right_w = max(420, min(448, int(w * 0.365)))
+        device_x1, device_x2 = margin, margin + left_w
+        devices_h = max(350, min(430, int(content_h * 0.54)))
+        left = (device_x1, top, device_x2, top + devices_h)
+        log = (device_x1, top + devices_h + gap, device_x2, bottom)
+        form = (w - margin - right_w, top, w - margin, bottom)
+        lx1, ly1, lx2, ly2 = left
+        foot_btn_y = ly2 - 78
+        device_list = (lx1 + 14, ly1 + 58, lx2 - 14, foot_btn_y - 12)
+        return {
+            "margin": margin,
+            "w": w, "h": h,
+            "left": left,
+            "form": form,
+            "log": log,
+            "device_list": device_list,
+            "device_buttons_y": foot_btn_y,
+            "device_hint_y": ly2 - 24,
+            "form_geo": self._compute_form_geometry(form),
+        }
+
+    def _log_inner_rect(self) -> Tuple[float, float, float, float]:
+        assert self._layout is not None
+        x1, y1, x2, y2 = self._layout["log"]
+        return (x1 + 14, y1 + 64, x2 - 14, y2 - 12)
+
+    # -- resize / full redraw ----------------------------------------------
+    def _on_configure(self, event: tk.Event) -> None:
+        if event.widget is not self.canvas:
+            return
+        w, h = int(event.width), int(event.height)
+        if w < 200 or h < 200:
+            return
+        if (w, h) == self._canvas_size:
+            return
+        if self._resize_job is not None:
+            try:
+                self.root.after_cancel(self._resize_job)
+            except Exception:
+                pass
+        self._pending_size = (w, h)
+        self._resize_job = self.root.after(55, self._flush_resize)
+
+    def _flush_resize(self) -> None:
+        self._resize_job = None
+        if self._pending_size is not None:
+            w, h = self._pending_size
+            self._pending_size = None
+            self._apply_canvas_size(w, h)
+
+    def _apply_canvas_size(self, w: int, h: int) -> None:
+        if w < 200 or h < 200:
+            return
+        self._canvas_size = (w, h)
+        self._layout = self._compute_layout(w, h)
+        self._render_background()
+        self._redraw_ui()
+        self._position_widgets()
+
+    def _render_background(self) -> None:
+        if self._layout is None:
+            return
+        w, h = self._canvas_size
+        self.canvas.delete("bg")
+        photo = None
+        if _PIL_OK and self._wallpaper_pil is not None:
+            try:
+                composed = self._compose_background(w, h)
+                photo = ImageTk.PhotoImage(composed, master=self.root)
+            except Exception:
+                photo = None
+        if photo is None:
+            self._bg_photo = None
+            self._draw_fallback_background()
+            return
+        self._bg_photo = photo
+        self.canvas.create_image(0, 0, anchor="nw", image=photo, tags=("bg",))
+        self.canvas.tag_lower("bg")
+
+    def _compose_background(self, w: int, h: int) -> "Image.Image":
+        assert self._layout is not None
+        img = self._wallpaper_pil
+        assert img is not None
+        if img.size != (w, h):
+            base = ImageOps.fit(img, (w, h), method=Image.LANCZOS,
+                                centering=(0.5, 0.44))
+        else:
+            base = img.copy()
+        if base.mode != "RGB":
+            base = base.convert("RGB")
+        base = ImageEnhance.Brightness(base).enhance(0.97)
+        base = ImageEnhance.Color(base).enhance(1.04)
+        base = base.convert("RGBA")
+
+        # Soft vertical shade: keeps the white header legible, deepens the foot.
+        alpha = Image.new("L", (1, h))
+        px = alpha.load()
+        for y in range(h):
+            t = y / max(1, h - 1)
+            if t < 0.16:
+                a = int(132 * (1 - t / 0.16)) + 18
+            else:
+                a = int(18 + ((t - 0.16) / 0.84) * 70)
+            px[0, y] = max(0, min(255, a))
+        alpha = alpha.resize((w, h))
+        shade = Image.new("RGBA", (w, h), (5, 29, 28, 255))
+        shade.putalpha(alpha)
+        base = Image.alpha_composite(base, shade)
+
+        border_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(border_layer)
+        radius = 20
+        for key, style in (("left", "light"), ("form", "light"), ("log", "dark")):
+            rx1, ry1, rx2, ry2 = self._layout[key]
+            x1, y1 = max(0, int(rx1)), max(0, int(ry1))
+            x2, y2 = min(w, int(rx2)), min(h, int(ry2))
+            pw, ph = x2 - x1, y2 - y1
+            if pw < 20 or ph < 20:
+                continue
+
+            # Drop shadow drawn locally (fast) instead of blurring full canvas.
+            pad = 18
+            shadow = Image.new("RGBA", (pw + pad * 2, ph + pad * 2), (0, 0, 0, 0))
+            ImageDraw.Draw(shadow).rounded_rectangle(
+                (pad, pad + 5, pad + pw, pad + ph + 7),
+                radius=radius, fill=(3, 24, 23, 95))
+            shadow = shadow.filter(ImageFilter.GaussianBlur(10))
+            sx, sy = x1 - pad, y1 - pad
+            cx1, cy1 = max(0, sx), max(0, sy)
+            cx2, cy2 = min(w, sx + shadow.width), min(h, sy + shadow.height)
+            if cx2 > cx1 and cy2 > cy1:
+                crop = shadow.crop((cx1 - sx, cy1 - sy, cx2 - sx, cy2 - sy))
+                base.alpha_composite(crop, (cx1, cy1))
+
+            region = base.crop((x1, y1, x2, y2)).filter(ImageFilter.GaussianBlur(11))
+            if style == "light":
+                region = ImageEnhance.Brightness(region).enhance(1.12)
+                tint = Image.new("RGBA", (pw, ph), (249, 254, 251, 190))
+                outline = (255, 255, 255, 185)
+            else:
+                tint = Image.new("RGBA", (pw, ph), (7, 30, 30, 208))
+                outline = (128, 194, 184, 95)
+            region = Image.alpha_composite(region, tint)
+            base.paste(region, (x1, y1), _rounded_mask((pw, ph), radius))
+            bd.rounded_rectangle((x1, y1, x2 - 1, y2 - 1), radius=radius,
+                                 outline=outline, width=1)
+        base = Image.alpha_composite(base, border_layer)
+        return base.convert("RGB")
+
+    def _draw_fallback_background(self) -> None:
+        assert self._layout is not None
+        w, h = self._canvas_size
+        steps = 28
+        for i in range(steps):
+            t = i / max(1, steps - 1)
+            y1 = int(h * i / steps)
+            y2 = int(h * (i + 1) / steps)
+            col = "#%02x%02x%02x" % (
+                int(24 - 12 * t), int(70 - 30 * t), int(66 - 28 * t))
+            self.canvas.create_rectangle(0, y1, w, y2, fill=col, outline="",
+                                         tags=("bg",))
+        for key, fill, outline in (
+                ("left", "#F7FCFA", "#FFFFFF"),
+                ("form", "#F7FCFA", "#FFFFFF"),
+                ("log", "#0D2829", "#35605C")):
+            x1, y1, x2, y2 = self._layout[key]
+            _round_rect(self.canvas, x1, y1, x2, y2, 20, fill=fill,
+                        outline=outline, width=1, tags=("bg",))
+        self.canvas.tag_lower("bg")
+
+    # -- ui drawing ---------------------------------------------------------
+    def _redraw_ui(self) -> None:
+        if self._layout is None:
+            return
+        self.canvas.configure(cursor="")
+        self.canvas.delete("ui")
+        self._seq = 0
+        self._draw_header()
+        self._draw_device_panel()
+        self._draw_form_panel()
+        self._draw_log_frame()
+        self._draw_toast()
+
+    def _draw_header(self) -> None:
+        assert self._layout is not None
+        canvas = self.canvas
+        margin = self._layout["margin"]
+        x, y = margin, 12
+        _round_rect(canvas, x, y, x + 42, y + 42, 13, fill="#F7FCFA",
+                    outline="#B9E4D8", width=1, tags=("ui",))
+        canvas.create_text(x + 21, y + 21, text=">_", fill="#127566",
+                           font=(MONO, 12, "bold"), tags=("ui",))
+        tx = x + 54
+        canvas.create_text(tx + 1, 25, text="rsh 远程 SSH", anchor="w",
+                           fill="#082322", font=(FONT, 15, "bold"), tags=("ui",))
+        canvas.create_text(tx, 24, text="rsh 远程 SSH", anchor="w",
+                           fill="#FFFFFF", font=(FONT, 15, "bold"), tags=("ui",))
+        subtitle = "持久会话 · 全程审计 · 智能体的每条命令实时可见 · 关窗即断开"
+        canvas.create_text(tx + 1, 48, text=subtitle, anchor="w", fill="#082322",
+                           font=(FONT, 8), tags=("ui",))
+        canvas.create_text(tx, 47, text=subtitle, anchor="w", fill="#D9EEE8",
+                           font=(FONT, 8), tags=("ui",))
+
+        right = self._layout["w"] - margin
+        ver_rect = (right - 62, 18, right, 48)
+        reset_rect = (ver_rect[0] - 10 - 84, 18, ver_rect[0] - 10, 48)
+        choose_rect = (reset_rect[0] - 8 - 92, 18, reset_rect[0] - 8, 48)
+        self._draw_button(*choose_rect, label="更换壁纸",
+                          command=self.choose_wallpaper, kind="glass_dark",
+                          radius=13, font=(FONT, 9))
+        self._draw_button(*reset_rect, label="恢复默认",
+                          command=self.reset_wallpaper,
+                          kind="glass_gold" if self._wallpaper_custom else "glass_dark",
+                          radius=13, font=(FONT, 9))
+        _round_rect(canvas, *ver_rect, 13, fill="#F7FCFA", outline="#C4E6DD",
+                    width=1, tags=("ui",))
+        canvas.create_text((ver_rect[0] + ver_rect[2]) / 2,
+                           (ver_rect[1] + ver_rect[3]) / 2,
+                           text="v%s" % __version__, fill="#127566",
+                           font=(FONT, 8, "bold"), tags=("ui",))
+
+    def _draw_device_panel(self) -> None:
+        assert self._layout is not None
+        canvas = self.canvas
+        lx1, ly1, lx2, ly2 = self._layout["left"]
+        canvas.create_text(lx1 + 20, ly1 + 25, text="已保存设备", anchor="w",
+                           fill=INK, font=(FONT, 12, "bold"), tags=("ui",))
+        count = len(self.devices)
+        cw, ch = 52, 22
+        cx2 = lx2 - 20
+        cx1 = cx2 - cw
+        cy1 = ly1 + 14
+        _round_rect(canvas, cx1, cy1, cx2, cy1 + ch, 11, fill="#E2F4EE",
+                    outline="#C8E4DB", width=1, tags=("ui",))
+        canvas.create_text((cx1 + cx2) / 2, cy1 + ch / 2, text="%d 台" % count,
+                           fill="#1A7B6C", font=(FONT, 8, "bold"), tags=("ui",))
+        canvas.create_line(lx1 + 20, ly1 + 46, lx2 - 20, ly1 + 46,
+                           fill="#D8E9E4", width=1, tags=("ui",))
+
+        list_rect = self._layout["device_list"]
+        x1, y1, x2, y2 = list_rect
+        list_w, list_h = x2 - x1, y2 - y1
+        row_h, row_gap = 62, 8
+        stride = row_h + row_gap
+        capacity = max(1, int((list_h + row_gap) // stride))
+        max_scroll = max(0, len(self.devices) - capacity)
+        self.device_scroll = max(0, min(self.device_scroll, max_scroll))
+
+        if not self.devices:
+            cx = (x1 + x2) / 2
+            cy = y1 + min(list_h * 0.42, 148)
+            canvas.create_oval(cx - 34, cy - 34, cx + 34, cy + 34, fill="#E7F6F1",
+                               outline="#C9E6DD", width=1, tags=("ui",))
+            canvas.create_text(cx, cy - 1, text="＋", fill=ACCENT,
+                               font=(FONT, 20, "bold"), tags=("ui",))
+            canvas.create_text(cx, cy + 58, text="还没有保存的设备", fill=INK,
+                               font=(FONT, 10, "bold"), tags=("ui",))
+            canvas.create_text(cx, cy + 92,
+                               text="填好右侧信息并勾选「记住这台设备」\n下次打开即可从左侧双击连接",
+                               fill="#6C8A84", font=(FONT, 8), justify="center",
+                               tags=("ui",))
+        else:
+            has_scroll = len(self.devices) > capacity
+            scroll_w = 8 if has_scroll else 0
+            row_w = list_w - scroll_w
+            for slot in range(capacity):
+                idx = self.device_scroll + slot
+                if idx >= len(self.devices):
+                    break
+                ry1 = y1 + slot * stride
+                if ry1 + row_h > y2:
+                    break
+                self._draw_device_row(idx, (x1, ry1, x1 + row_w, ry1 + row_h))
+            if has_scroll:
+                self._draw_device_scroll(list_rect, capacity, max_scroll)
+
+        btn_y = self._layout["device_buttons_y"]
+        self._draw_button(lx1 + 18, btn_y, lx1 + 150, btn_y + 36,
+                          label="＋ 新建连接", command=self.on_new, kind="mint",
+                          radius=12, font=(FONT, 9, "bold"))
+        self._draw_button(lx1 + 160, btn_y, lx1 + 232, btn_y + 36,
+                          label="删除", command=self.on_delete, kind="danger",
+                          radius=12, font=(FONT, 9))
+        canvas.create_text(lx1 + 20, self._layout["device_hint_y"],
+                           text="双击连接 · 密码加密保存于本机", anchor="w",
+                           fill="#6A8882", font=(FONT, 8), tags=("ui",))
+
+    def _draw_device_scroll(self, list_rect: Tuple[float, float, float, float],
+                            capacity: int, max_scroll: int) -> None:
+        canvas = self.canvas
+        x1, y1, x2, y2 = list_rect
+        track_x = x2 - 4
+        track_y1, track_y2 = y1 + 2, y2 - 2
+        track_h = max(10, track_y2 - track_y1)
+        _round_rect(canvas, track_x - 2, track_y1, track_x + 2, track_y2, 2,
+                    fill="#D5E7E2", outline="", tags=("ui",))
+        thumb_h = max(26, int(track_h * capacity / max(1, len(self.devices))))
+        ratio = self.device_scroll / max(1, max_scroll)
+        thumb_y = track_y1 + int((track_h - thumb_h) * ratio)
+        _round_rect(canvas, track_x - 2, thumb_y, track_x + 2,
+                    thumb_y + thumb_h, 2, fill="#9FC4BB", outline="", tags=("ui",))
+
+    def _draw_device_row(self, idx: int, rect: Tuple[float, float, float, float]) -> None:
+        canvas = self.canvas
+        x1, y1, x2, y2 = rect
+        selected = (idx == self.current_index)
+        entry = self.devices[idx]
+        tag = "dev_%d" % idx
+        fill = "#EAF8F4" if selected else "#FFFFFF"
+        outline = "#42AD9B" if selected else "#D8E9E4"
+        _round_rect(canvas, x1, y1, x2, y2, 14, fill=fill, outline=outline,
+                    width=2 if selected else 1, tags=("ui", tag))
+
+        ax, ay = x1 + 24, (y1 + y2) / 2
+        canvas.create_oval(ax - 17, ay - 17, ax + 17, ay + 17,
+                           fill="#168779" if selected else "#DDF3EC",
+                           outline="", tags=("ui", tag))
+        name = entry.get("name") or "%s@%s" % (entry.get("user"), entry.get("host"))
+        glyph = (name.strip()[:1] or "S").upper()
+        canvas.create_text(ax, ay, text=glyph,
+                           fill="#FFFFFF" if selected else "#127566",
+                           font=(FONT, 11, "bold"), tags=("ui", tag))
+
+        try:
+            mode = int(entry.get("mode") or 4)
+        except (TypeError, ValueError):
+            mode = 0
+        badge_fill, badge_fg = MODE_BADGE.get(mode, ("#EDF4F2", "#5C7C76"))
+        bw, bh = 52, 21
+        bx2 = x2 - 12
+        bx1 = bx2 - bw
+        by1 = y1 + 10
+        _round_rect(canvas, bx1, by1, bx2, by1 + bh, 10, fill=badge_fill,
+                    outline="", tags=("ui", tag))
+        canvas.create_text((bx1 + bx2) / 2, by1 + bh / 2,
+                           text="模式 %d" % mode if 1 <= mode <= 4 else "模式 -",
+                           fill=badge_fg, font=(FONT, 8, "bold"), tags=("ui", tag))
+
+        name_x = x1 + 52
+        name_font = (FONT, 10, "bold")
+        target_font = (FONT, 8)
+        canvas.create_text(name_x, y1 + 20,
+                           text=self._elide_px(name, name_font, bx1 - name_x - 8),
+                           anchor="w", fill=INK, font=name_font, tags=("ui", tag))
+        target = "%s@%s:%s" % (entry.get("user") or "-", entry.get("host") or "-",
+                               entry.get("port") or 22)
+        canvas.create_text(name_x, y1 + 42,
+                           text=self._elide_px(target, target_font, x2 - name_x - 14),
+                           anchor="w", fill="#64827C", font=target_font,
+                           tags=("ui", tag))
+
+        canvas.tag_bind(tag, "<Button-1>", lambda _e, i=idx: self.select_device(i))
+        canvas.tag_bind(tag, "<Double-Button-1>",
+                        lambda _e, i=idx: self._connect_device(i))
+        canvas.tag_bind(tag, "<Enter>", lambda _e: canvas.configure(cursor="hand2"))
+        canvas.tag_bind(tag, "<Leave>", lambda _e: canvas.configure(cursor=""))
+
+    def _draw_status(self, rect: Tuple[float, float, float, float]) -> None:
+        canvas = self.canvas
+        x1, y1, x2, y2 = rect
+        cy = (y1 + y2) / 2
+        colors = {"info": "#5F8079", "ok": OK, "warn": WARN, "err": ERR}
+        dots = {"info": "#7FA19A", "ok": "#20A674", "warn": "#DC9A3E", "err": "#D95B60"}
+        canvas.create_oval(x1 + 2, cy - 4, x1 + 10, cy + 4,
+                           fill=dots.get(self.status_level, dots["info"]),
+                           outline="", tags=("ui",))
+        canvas.create_text(x1 + 18, cy, text=self.status_text, anchor="w",
+                           width=max(80, int(x2 - x1 - 18)),
+                           fill=colors.get(self.status_level, colors["info"]),
+                           font=(FONT, 9), justify="left", tags=("ui",))
+
+    def _draw_form_panel(self) -> None:
+        assert self._layout is not None
+        canvas = self.canvas
+        geo = self._layout["form_geo"]
+        il, title_y = geo["title"]
+        canvas.create_text(il, title_y, text="连接设置", anchor="w", fill=INK,
+                           font=(FONT, 13, "bold"), tags=("ui",))
+        tag_rect = geo["tag_pill"]
+        _round_rect(canvas, *tag_rect, 12, fill="#E4F5EF", outline="#C6E3DA",
+                    width=1, tags=("ui",))
+        canvas.create_text((tag_rect[0] + tag_rect[2]) / 2,
+                           (tag_rect[1] + tag_rect[3]) / 2,
+                           text="SSH · 加密会话", fill="#177A6A",
+                           font=(FONT, 8, "bold"), tags=("ui",))
+
+        mode = int(self.var_mode.get())
+        disabled_root = mode != 2
+        for key, text in (
+                ("name", "名称（可选）"), ("port", "SSH 端口"),
+                ("host", "设备 IP / 主机名"), ("user", "登录用户名"),
+                ("password", "密码")):
+            x, y = geo["labels"][key]
+            canvas.create_text(x, y, text=text, anchor="w", fill="#55756F",
+                               font=(FONT, 9, "bold"), tags=("ui",))
+        for key, rect in geo["entries"].items():
+            disabled = (key == "root" and disabled_root)
+            focused = (self.focus_key == key and not disabled)
+            self._draw_input(rect, focused=focused, disabled=disabled)
+
+        # password reveal toggle inside the password field
+        prect = geo["entries"]["password"]
+        toggle_tag = "showpass"
+        canvas.create_text(prect[2] - 28, (prect[1] + prect[3]) / 2,
+                           text="隐藏" if self._show_pass else "显示",
+                           fill=ACCENT, font=(FONT, 8, "bold"),
+                           tags=("ui", toggle_tag))
+        canvas.tag_bind(toggle_tag, "<Button-1>", lambda _e: self._toggle_show_pass())
+        canvas.tag_bind(toggle_tag, "<Enter>",
+                        lambda _e: canvas.configure(cursor="hand2"))
+        canvas.tag_bind(toggle_tag, "<Leave>",
+                        lambda _e: canvas.configure(cursor=""))
+
+        sx, sy = geo["checks"]["save"]
+        self._draw_checkbox(sx, sy, "保存密码到本机（加密）", self.var_save_pass)
+        rx, ry = geo["checks"]["remember"]
+        self._draw_checkbox(rx, ry, "记住这台设备", self.var_remember)
+
+        mx, my = geo["labels"]["mode"]
+        canvas.create_text(mx, my, text="权限模式（智能体本次的权限上限）", anchor="w",
+                           fill="#55756F", font=(FONT, 9, "bold"), tags=("ui",))
+        for value, rect in zip((1, 2, 3, 4), geo["mode_pills"]):
+            selected = (mode == value)
+            tag = "mode_%d" % value
+            _round_rect(canvas, *rect, 11,
+                        fill=ACCENT if selected else "#F7FBF9",
+                        outline=ACCENT if selected else "#D2E4DF",
+                        width=2 if selected else 1, tags=("ui", tag))
+            canvas.create_text((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2,
+                               text=MODE_SHORT[value],
+                               fill="#FFFFFF" if selected else "#365B54",
+                               font=(FONT, 9, "bold" if selected else "normal"),
+                               tags=("ui", tag))
+            canvas.tag_bind(tag, "<Button-1>",
+                            lambda _e, v=value: self._select_mode(v))
+            canvas.tag_bind(tag, "<Enter>",
+                            lambda _e: canvas.configure(cursor="hand2"))
+            canvas.tag_bind(tag, "<Leave>",
+                            lambda _e: canvas.configure(cursor=""))
+
+        dx1, dy1, dx2, dy2 = geo["desc"]
+        _round_rect(canvas, dx1, dy1, dx2, dy2, 12, fill="#EDF8F4",
+                    outline="#D5E9E3", width=1, tags=("ui",))
+        _round_rect(canvas, dx1 + 9, dy1 + 10, dx1 + 12, dy2 - 10, 2,
+                    fill="#2BA595", outline="", tags=("ui",))
+        canvas.create_text(dx1 + 22, (dy1 + dy2) / 2, text=MODE_DESC.get(mode, ""),
+                           anchor="w", fill="#3E625B", font=(FONT, 8),
+                           width=max(100, int(dx2 - dx1 - 36)), justify="left",
+                           tags=("ui",))
+
+        root_x, root_y = geo["labels"]["root"]
+        root_label = "模式 2 工作目录"
+        canvas.create_text(root_x, root_y, text=root_label, anchor="w",
+                           fill="#8FA9A3" if disabled_root else "#55756F",
+                           font=(FONT, 9, "bold"), tags=("ui",))
+        if disabled_root:
+            note_x = root_x + self._measure_text(root_label, (FONT, 9, "bold")) + 8
+            canvas.create_text(note_x, root_y, text="仅模式 2 可填", anchor="w",
+                               fill="#94ADA7", font=(FONT, 8), tags=("ui",))
+
+        self._draw_button(*geo["connect"], label="连接  →",
+                          command=self.on_connect, kind="primary",
+                          enabled=self.connect_enabled, radius=14,
+                          font=(FONT, 11, "bold"), raised=True)
+        self._draw_button(*geo["stop"], label="断开并停止",
+                          command=self.on_disconnect, kind="secondary",
+                          enabled=self.stop_enabled, radius=14,
+                          font=(FONT, 9, "bold"))
+        self._draw_status(geo["status"])
+        footer_x, footer_y = geo["footer"]
+        canvas.create_text(footer_x, footer_y,
+                           text="密码仅以 Windows DPAPI 加密保存在本机 · 不会写入日志",
+                           anchor="e", fill="#6F8D87", font=(FONT, 8),
+                           tags=("ui",))
+
+    def _draw_input(self, rect: Tuple[float, float, float, float],
+                    focused: bool = False, disabled: bool = False) -> None:
+        x1, y1, x2, y2 = rect
+        fill = "#EEF5F3" if disabled else "#FFFFFF"
+        if disabled:
+            outline = "#D7E5E0"
+        else:
+            outline = ACCENT if focused else "#CFE1DB"
+        _round_rect(self.canvas, x1, y1, x2, y2, 10, fill=fill,
+                    outline=outline, width=2 if focused and not disabled else 1,
+                    tags=("ui",))
+
+    def _draw_checkbox(self, x: float, cy: float, text: str,
+                       variable: tk.BooleanVar) -> None:
+        canvas = self.canvas
+        tag = "chk_%d" % self._seq
+        self._seq += 1
+        checked = bool(variable.get())
+        _round_rect(canvas, x, cy - 9, x + 18, cy + 9, 5,
+                    fill=ACCENT if checked else "#FFFFFF",
+                    outline=ACCENT if checked else "#BBD6CE", width=1,
+                    tags=("ui", tag))
+        if checked:
+            canvas.create_line(x + 4, cy, x + 7.5, cy + 3.5, x + 14, cy - 4,
+                               fill="#FFFFFF", width=2, capstyle="round",
+                               joinstyle="round", tags=("ui", tag))
+        canvas.create_text(x + 28, cy, text=text, anchor="w", fill=INK,
+                           font=(FONT, 9), tags=("ui", tag))
+
+        def toggle(_event: Any = None) -> None:
+            variable.set(not bool(variable.get()))
+            self._redraw_ui()
+            self._position_widgets()
+
+        canvas.tag_bind(tag, "<Button-1>", toggle)
+        canvas.tag_bind(tag, "<Enter>", lambda _e: canvas.configure(cursor="hand2"))
+        canvas.tag_bind(tag, "<Leave>", lambda _e: canvas.configure(cursor=""))
+
+    def _draw_button(self, x1: float, y1: float, x2: float, y2: float,
+                     label: str, command, kind: str = "secondary",
+                     enabled: bool = True, font: Optional[tuple] = None,
+                     radius: float = 13, raised: bool = False) -> int:
+        canvas = self.canvas
+        styles = {
+            "primary": ("#168779", "#1F9D8C", "#0E6B60", "#FFFFFF", "#0C5F56"),
+            "secondary": ("#F1F9F6", "#E4F4EF", "#B9D8CF", "#2E554D", "#D6EAE4"),
+            "mint": ("#E4F5EF", "#D5EFE7", "#BBDCD2", "#146F62", "#C7E6DD"),
+            "danger": ("#FFF1F0", "#FCE4E2", "#F0CECB", "#B24A4E", "#F5D4D1"),
+            "glass_dark": ("#0D3331", "#154744", "#4A8179", "#EAF8F4", "#082524"),
+            "glass_gold": ("#3C3323", "#4C412D", "#C9A15B", "#F5D9A8", "#2C2518"),
+            "log_ghost": ("#153F3C", "#1E504C", "#3C6C66", "#D5EDE8", "#0D2E2C"),
+        }
+        fill, hover, outline, fg, shadow = styles.get(kind, styles["secondary"])
+        if not enabled:
+            fill, outline, fg = "#EDF4F2", "#E0EBE7", "#9BB2AC"
+        tag = "btn_%d" % self._seq
+        self._seq += 1
+        if raised and enabled:
+            _round_rect(canvas, x1, y1 + 3, x2, y2 + 3, radius, fill=shadow,
+                        outline="", tags=("ui", tag))
+        body_y2 = y2 - 2 if raised else y2
+        body = _round_rect(canvas, x1, y1, x2, body_y2, radius, fill=fill,
+                           outline=outline, width=1, tags=("ui", tag))
+        canvas.create_text((x1 + x2) / 2, (y1 + body_y2) / 2, text=label,
+                           fill=fg, font=font or (FONT, 9, "bold"),
+                           tags=("ui", tag))
+        if enabled:
+            canvas.tag_bind(tag, "<Button-1>", lambda _e: command())
+            canvas.tag_bind(
+                tag, "<Enter>",
+                lambda _e: (canvas.itemconfigure(body, fill=hover),
+                            canvas.configure(cursor="hand2")))
+            canvas.tag_bind(
+                tag, "<Leave>",
+                lambda _e: (canvas.itemconfigure(body, fill=fill),
+                            canvas.configure(cursor="")))
+        return body
+
+    def _draw_log_frame(self) -> None:
+        assert self._layout is not None
+        canvas = self.canvas
+        x1, y1, x2, y2 = self._layout["log"]
+        cy = y1 + 24
+        canvas.create_oval(x1 + 16, cy - 4, x1 + 24, cy + 4, fill="#45C7A6",
+                           outline="", tags=("ui",))
+        canvas.create_text(x1 + 32, cy, text="智能体活动", anchor="w",
+                           fill="#F2FBF8", font=(FONT, 11, "bold"), tags=("ui",))
+        clear_rect = (x2 - 62, y1 + 11, x2 - 14, y1 + 37)
+        self._draw_button(*clear_rect, label="清空", command=self.clear_log,
+                          kind="log_ghost", radius=10, font=(FONT, 8))
+        path_font = (FONT, 8)
+        path_text = "实时审计 · " + util.log_path()
+        canvas.create_text(x1 + 16, y1 + 47, anchor="w",
+                           text=self._elide_px(path_text, path_font, x2 - x1 - 32),
+                           fill="#9CC3BC", font=path_font, tags=("ui",))
+        inner = self._log_inner_rect()
+        _round_rect(canvas, *inner, 12, fill="#0A2223", outline="#1F4A47",
+                    width=1, tags=("ui",))
+
+    def _draw_toast(self) -> None:
+        if not self._toast_msg:
+            return
+        canvas = self.canvas
+        w, h = self._canvas_size
+        tw = int(len(self._toast_msg) * 13 + 48)
+        th = 34
+        x1 = (w - tw) / 2
+        y1 = h - 58
+        _round_rect(canvas, x1, y1, x1 + tw, y1 + th, 17, fill="#0C2B2A",
+                    outline="#7DB4AB", width=1, tags=("ui",))
+        canvas.create_text(w / 2, y1 + th / 2, text=self._toast_msg,
+                           fill="#EFFBF8", font=(FONT, 9, "bold"), tags=("ui",))
+
+    def _position_widgets(self) -> None:
+        if self._layout is None:
+            return
+        geo = self._layout["form_geo"]
+        for key, rect in geo["entries"].items():
+            win = self._entry_windows[key]
+            pad = 12
+            width = rect[2] - rect[0] - pad * 2
+            if key == "password":
+                width -= 44
+            self.canvas.coords(win, rect[0] + pad, rect[1] + 2)
+            self.canvas.itemconfigure(win, width=max(30, int(width)), height=34)
+            self.canvas.tag_raise(win)
+        inner = self._log_inner_rect()
+        iw, ih = inner[2] - inner[0], inner[3] - inner[1]
+        self.canvas.coords(self._log_window, inner[0] + 10, inner[1] + 8)
+        self.canvas.itemconfigure(self._log_window, width=max(60, int(iw - 20)),
+                                  height=max(30, int(ih - 16)))
+        self.canvas.tag_raise(self._log_window)
 
     # -- devices -----------------------------------------------------------
     def refresh_devices(self) -> None:
         self.devices = devices.load()
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-        for index, entry in enumerate(self.devices):
-            name = entry.get("name") or "%s@%s" % (entry.get("user"), entry.get("host"))
-            self.tree.insert("", "end", iid=str(index), values=(
-                name, "%s@%s:%s" % (entry.get("user"), entry.get("host"),
-                                    entry.get("port") or 22),
-                "模式%s" % (entry.get("mode") or "-")))
-        if not self.devices:
-            self.tree.insert("", "end", iid="empty", values=("还没有保存的设备", "—", ""))
+        if self.current_index is not None and self.current_index >= len(self.devices):
+            self.current_index = None
+        if self._layout is not None:
+            self._redraw_ui()
+            self._position_widgets()
 
-    def on_select_device(self, _event=None) -> None:
-        selection = self.tree.selection()
-        if not selection:
+    def select_device(self, index: int) -> None:
+        if index < 0 or index >= len(self.devices):
             return
-        iid = selection[0]
-        if not iid.isdigit() or int(iid) >= len(self.devices):
+        if self.current_index == index:
             return
-        entry = self.devices[int(iid)]
-        self.current_index = int(iid)
+        entry = self.devices[index]
+        self.current_index = index
         self.var_name.set(entry.get("name") or "")
         self.var_host.set(entry.get("host") or "")
         self.var_port.set(str(entry.get("port") or 22))
@@ -362,37 +1120,43 @@ class LauncherApp:
         has_secret = bool(devices.password_of(entry))
         self.var_pass.set("")
         self.var_save_pass.set(False)
-        self.set_status("已选择 %s%s" % (
+        self.focus_key = None
+        self.status_text = "已选择 %s%s" % (
             entry.get("name") or entry.get("host"),
-            "（密码已保存，留空即沿用）" if has_secret else "（需要输入密码）"), "info")
+            "（密码已保存，留空即沿用）" if has_secret else "（需要输入密码）")
+        self.status_level = "info"
         self.on_mode_change()
+
+    def _connect_device(self, index: int) -> None:
+        if index != self.current_index:
+            self.select_device(index)
+        self.on_connect()
 
     def on_new(self) -> None:
         self.current_index = None
-        for item in self.tree.selection():
-            self.tree.selection_remove(item)
-        for var in (self.var_name, self.var_host, self.var_user, self.var_pass, self.var_root):
+        for var in (self.var_name, self.var_host, self.var_user, self.var_pass,
+                    self.var_root):
             var.set("")
         self.var_port.set("22")
         self.var_mode.set(3)
         self.var_remember.set(False)
         self.var_save_pass.set(False)
-        self.set_status("新建连接：填写 IP / 用户名 / 密码后点“连接”", "info")
+        self.focus_key = None
+        self.status_text = "新建连接：填写 IP / 用户名 / 密码后点“连接”"
+        self.status_level = "info"
         self.on_mode_change()
 
     def on_delete(self) -> None:
-        selection = self.tree.selection()
-        if not selection or not selection[0].isdigit():
+        if self.current_index is None or self.current_index >= len(self.devices):
             messagebox.showinfo("删除设备", "先在左侧选中一台已保存的设备。")
             return
-        index = int(selection[0])
-        if index >= len(self.devices):
+        entry = self.devices[self.current_index]
+        if not messagebox.askyesno(
+                "删除设备",
+                "确定删除“%s”？\n（只删除本机保存的记录，不影响设备本身）"
+                % (entry.get("name") or entry.get("host"))):
             return
-        entry = self.devices[index]
-        if not messagebox.askyesno("删除设备", "确定删除“%s”？\n（只删除本机保存的记录，不影响设备本身）"
-                                   % (entry.get("name") or entry.get("host"))):
-            return
-        devices.remove_at(index)
+        devices.remove_at(self.current_index)
         self.on_new()
         self.refresh_devices()
         self.set_status("已删除该设备记录。", "info")
@@ -400,11 +1164,48 @@ class LauncherApp:
     def on_mode_change(self) -> None:
         mode = int(self.var_mode.get())
         self.var_mode_desc.set(MODE_DESC.get(mode, ""))
-        self.entry_root.configure(state="normal" if mode == 2 else "disabled")
+        self._sync_root_entry()
+        if self._layout is not None:
+            self._redraw_ui()
+            self._position_widgets()
+
+    def _select_mode(self, value: int) -> None:
+        if int(self.var_mode.get()) == value:
+            return
+        self.var_mode.set(value)
+        self.on_mode_change()
+
+    def _toggle_show_pass(self) -> None:
+        self._show_pass = not self._show_pass
+        self.entries["password"].configure(show="" if self._show_pass else "*")
+        if self._layout is not None:
+            self._redraw_ui()
+            self._position_widgets()
+
+    def _scroll_devices(self, step: int) -> None:
+        if not self.devices or self._layout is None:
+            return
+        list_rect = self._layout["device_list"]
+        list_h = list_rect[3] - list_rect[1]
+        capacity = max(1, int((list_h + 8) // 70))
+        max_scroll = max(0, len(self.devices) - capacity)
+        new_scroll = max(0, min(max_scroll, self.device_scroll + step))
+        if new_scroll != self.device_scroll:
+            self.device_scroll = new_scroll
+            self._redraw_ui()
+            self._position_widgets()
+
+    def _on_mousewheel(self, event: tk.Event) -> None:
+        if self._layout is None:
+            return
+        x1, y1, x2, y2 = self._layout["device_list"]
+        if x1 <= event.x <= x2 and y1 <= event.y <= y2:
+            step = -1 if event.delta > 0 else 1
+            self._scroll_devices(step)
 
     # -- logging -----------------------------------------------------------
     def _tag_for(self, text: str) -> str:
-        if any(word in text for word in ("失败", "拒绝", "error", "错误", "失败")):
+        if any(word in text for word in ("失败", "拒绝", "error", "错误")):
             return "err"
         if "退出码 0" in text or "成功" in text or "已连接" in text:
             return "ok"
@@ -433,9 +1234,11 @@ class LauncherApp:
             pass
 
     def set_status(self, text: str, level: str = "info") -> None:
-        colors = {"info": MUTED, "ok": OK, "warn": WARN, "err": ERR}
-        self.status.set(text)
-        self.status_label.configure(fg=colors.get(level, MUTED))
+        self.status_text = text
+        self.status_level = level
+        if self._layout is not None:
+            self._redraw_ui()
+            self._position_widgets()
 
     # -- connect / stop ----------------------------------------------------
     def on_connect(self) -> None:
@@ -488,9 +1291,9 @@ class LauncherApp:
         self.pending_save_password = bool(self.var_save_pass.get())
         self.pending_name = self.var_name.get().strip()
 
+        self.connect_enabled = False
         self.set_status("正在连接 %s@%s:%s（模式%d）…" % (
             spec["user"], spec["host"], spec["port"], spec["mode"]), "info")
-        self.btn_connect.configure(state="disabled")
         self.append_log("—— 正在连接 %s@%s:%s（模式%d）——" % (
             spec["user"], spec["host"], spec["port"], spec["mode"]), "warn")
         self.worker = threading.Thread(target=self._connect_worker, args=(spec,), daemon=True)
@@ -522,8 +1325,8 @@ class LauncherApp:
     def on_disconnect(self) -> None:
         if not self.connected:
             return
+        self.stop_enabled = False
         self.set_status("正在断开…", "warn")
-        self.btn_stop.configure(state="disabled")
         if self.daemon is not None:
             self.daemon.stop_event.set()
 
@@ -554,8 +1357,8 @@ class LauncherApp:
 
     def _on_opened(self, info: Dict[str, Any]) -> None:
         self.connected = True
-        self.btn_connect.configure(state="disabled")
-        self.btn_stop.configure(state="normal")
+        self.connect_enabled = False
+        self.stop_enabled = True
         self.set_status("已连接 %s@%s:%s · 模式%s · 关闭窗口即断开" % (
             info.get("user"), info.get("host"), info.get("port"), info.get("mode")), "ok")
         self.append_log("已连接 %s@%s:%s · 模式%s · 会话 %s" % (
@@ -594,13 +1397,13 @@ class LauncherApp:
         self.connected = False
         self.worker = None
         self.daemon = None
+        self.connect_enabled = True
+        self.stop_enabled = False
         hint = getattr(exc, "hint", "") or ""
         self.append_log("连接失败：%s" % exc, "err")
         if hint:
             self.append_log("提示：%s" % hint, "warn")
         self.set_status("连接失败：%s" % exc, "err")
-        self.btn_connect.configure(state="normal")
-        self.btn_stop.configure(state="disabled")
         messagebox.showerror("连接失败", "连接失败：%s" % exc + (("\n\n" + hint) if hint else ""))
 
     def _on_stopped(self) -> None:
@@ -608,8 +1411,8 @@ class LauncherApp:
         self.connected = False
         self.worker = None
         self.daemon = None
-        self.btn_connect.configure(state="normal")
-        self.btn_stop.configure(state="disabled")
+        self.connect_enabled = True
+        self.stop_enabled = False
         self.set_status("未连接：SSH 已断开，守护进程已停止", "warn")
         if was_connected:
             self.append_log("已断开：SSH 连接关闭，守护进程停止", "warn")

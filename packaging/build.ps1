@@ -67,10 +67,12 @@ if (-not (Test-Path -LiteralPath $vpy)) {
     if ($LASTEXITCODE -ne 0) { throw "venv 创建失败" }
 }
 
-Step "安装构建依赖（pyinstaller / paramiko）"
+Step "安装构建依赖（pyinstaller / paramiko / pillow）"
 & $vpy -m pip install --disable-pip-version-check --quiet --upgrade pip
-& $vpy -m pip install --disable-pip-version-check --quiet pyinstaller paramiko
+& $vpy -m pip install --disable-pip-version-check --quiet pyinstaller paramiko pillow
 if ($LASTEXITCODE -ne 0) { throw "依赖安装失败" }
+
+$assets = Join-Path $repo "scripts\agent_ssh\assets"
 
 # ---------------------------------------------------------------- 2. rsh.exe
 Step "打包 rsh.exe（onedir 单文件，含 GUI/CLI/MCP）"
@@ -84,6 +86,9 @@ $pyiArgs = @(
     "--collect-submodules", "paramiko",
     "--hidden-import", "cryptography",
     "--hidden-import", "tkinter",
+    "--hidden-import", "PIL.ImageTk",
+    "--hidden-import", "PIL._tkinter_finder",
+    "--add-data", "$assets;agent_ssh/assets",
     "--distpath", (Join-Path $build "pyi"),
     "--workpath", (Join-Path $build "work\rsh"),
     "--specpath", (Join-Path $build "spec"),
@@ -107,6 +112,9 @@ $pyiGuiArgs = @(
     "--collect-submodules", "paramiko",
     "--hidden-import", "cryptography",
     "--hidden-import", "tkinter",
+    "--hidden-import", "PIL.ImageTk",
+    "--hidden-import", "PIL._tkinter_finder",
+    "--add-data", "$assets;agent_ssh/assets",
     "--distpath", (Join-Path $build "pyi"),
     "--workpath", (Join-Path $build "work\rsh-gui"),
     "--specpath", (Join-Path $build "spec"),

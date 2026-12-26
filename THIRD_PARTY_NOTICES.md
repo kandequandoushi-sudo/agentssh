@@ -13,6 +13,7 @@
 | [cffi](https://github.com/python-cffi/cffi) | 2.1.0 | MIT | C 扩展绑定 |
 | [pycparser](https://github.com/eliben/pycparser) | 3.0 | BSD-3-Clause | C 解析器 |
 | [invoke](https://github.com/pyinvoke/invoke) | 3.0.3 | BSD-2-Clause | 任务执行（paramiko 的可选依赖） |
+| [Pillow](https://python-pillow.org/) | 13.0（构建时安装） | HPND | 启动器壁纸加载、裁剪与磨砂背景合成（随安装包内嵌） |
 
 离线 wheels 只适配 **CPython 3.14 / Windows x64**；其他 Python 版本安装时会回退 PyPI 获取对应轮子。
 
