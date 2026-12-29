@@ -2,10 +2,26 @@
 
 本文件记录用户可见的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.5.0] - 2026-12-29
+
+安全加固与长任务支持：高危命令改由用户亲自审批、审计日志脱敏、后台任务与托盘运行。
+
+### Added
+
+- **关闭窗口可挂到托盘后台运行**：首次点击右上角 × 时弹窗询问「挂到托盘后台运行」还是「直接退出」（可取消），选择后写入 `%USERPROFILE%\.rsh\ui.json` 并记住；「⚙ 设置」页新增「关闭窗口时」三选一（每次询问 / 挂到托盘 / 直接退出），可随时修改。挂到托盘后窗口隐藏，SSH 会话、守护进程与智能体调用保持运行；双击托盘图标恢复窗口，右键菜单可「显示窗口」或「断开并退出」。退出时若有命令正在执行，会二次确认并建议挂到托盘等待。托盘用 Windows 原生 `Shell_NotifyIcon` 实现，无新增依赖（见 `scripts/agent_ssh/tray.py`）。
+- **启动器横向弹性布局**：窗口最小宽度从 1080 降到 900，去掉左右面板宽度上限；横向拉伸窗口时左侧设备/日志栏与右侧连接设置栏按比例同步变宽，中间保留壁纸展示区。
+- **高危命令人工审批**：模式 2/3 命中高危模式时，由启动器弹窗（或控制台向导）向用户展示脱敏后的完整命令与原因，**用户点「允许执行本次」才执行**，拒绝或 180 秒超时即返回 `DANGEROUS_DENIED`；审批只对当前一条命令生效。CLI `--force` 已停用、MCP 移除 `force` 字段，守护进程不再接受客户端传入的 `force`，智能体无法自行放行。
+- **后台长任务**：`rsh exec --background` / `ssh_exec(background=true)` 在独立 SSH channel 上执行命令并立即返回 `job_id`，不占用持久会话；新增 `rsh job list|status|log|wait|kill`（MCP `ssh_job` 对齐），输出支持分页读取，上限 4MB。需要 sudo 的命令不能后台执行。
+- **审计 JSONL 导出**：启动器「智能体活动」面板新增「导出」按钮，可把结构化审计记录导出为 JSONL（含时间、操作、状态、耗时、脱敏摘要、会话）。
+
+### Security
+
+- **审计日志脱敏**：`scripts/agent_ssh/redact.py` 对 `daemon.log`、启动器窗口与审批弹窗中的 `Authorization: Bearer/Basic`、`--password/--token/--api-key`、敏感环境变量赋值、常见 token 前缀（GitHub/OpenAI/AWS/Slack/JWT）、URL 凭据与数据库 `-p` 密码统一打码为 `***`，不影响 `PATH=...` 等无关参数。
+- **MCP 工具面收敛**：移除永远返回停用提示的 `ssh_open` / `ssh_unlock` 占位工具；`ssh_upload` 补齐与 CLI 一致的 `recursive` 参数。
 
 ### Changed
 
+- **默认超时放宽**：exec 默认超时由 30 秒提高到 120 秒（CLI / MCP / daemon 一致），长任务推荐 `--background`。
 - **仓库目录整理**：`说明.md`、`AGENT_GUIDE.md`、`AGENT_USAGE.md`、`CHANGELOG.md`、`SECURITY.md`、`THIRD_PARTY_NOTICES.md`、`README.txt`、`SOURCE.txt` 统一移入 `docs/`；离线 wheels 从 `dist/wheels/` 移到 `packaging/wheels/`；`启动rsh.cmd`、`install.ps1`、`uninstall.ps1` 移入 `setup/`；根目录遗留的 `rsh-setup-1.3.0.exe` 归档到 `Releases/1.3.0/` 并补齐 `SHA256SUMS.txt`。安装器、源码安装脚本和打包脚本的引用已同步更新，功能不变。
 
 ## [1.4.10] - 2026-12-26

@@ -115,8 +115,15 @@ def open_session(**payload: Any) -> Dict[str, Any]:
 
 
 def exec_command(**payload: Any) -> Dict[str, Any]:
-    timeout = float(payload.get("timeout") or 30) + 30.0
+    # Allow time for the user's dangerous-command approval dialog (<=180s).
+    timeout = float(payload.get("timeout") or 120) + 210.0
     return call("exec", payload=payload, timeout=timeout)
+
+
+def job(action: str, **payload: Any) -> Dict[str, Any]:
+    body = dict(payload)
+    body["action"] = action
+    return call("job", payload=body, timeout=min(3700.0, float(body.get("timeout") or 60) + 30.0))
 
 
 def list_sessions() -> Dict[str, Any]:

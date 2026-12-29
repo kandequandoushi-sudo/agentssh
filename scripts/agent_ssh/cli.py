@@ -211,16 +211,50 @@ def cmd_exec(args) -> int:
             command = command[3:]
     if not command.strip():
         raise RshError("command 不能为空（或 --file/--stdin 内容为空）", "BAD_REQUEST")
+    if getattr(args, "force", False):
+        raise RshError(
+            "--force 已停用：高危命令必须由用户在启动器弹窗中批准",
+            "APPROVAL_REQUIRED",
+            "请让用户在启动器窗口确认，或让用户自己执行；智能体不能自行放行",
+        )
     payload: Dict[str, Any] = {
         "command": command,
         "timeout": args.timeout,
         "max_output": args.max_output,
-        "force": args.force,
+        "background": bool(getattr(args, "background", False)),
     }
     if args.session:
         payload["session"] = args.session
-    response = call("exec", payload=payload, timeout=float(args.timeout) + 40)
+    response = call("exec", payload=payload, timeout=float(args.timeout) + 210)
     return _emit(response, args.human, _render_exec)
+
+
+def _render_job(payload: Dict[str, Any]) -> None:
+    if payload.get("ok") is False:
+        print("后台任务失败：%s" % (payload.get("error") or {}).get("message"))
+        return
+    if "jobs" in payload:
+        for item in payload["jobs"]:
+            print("%s  %-9s  exit=%s  %s" % (
+                item.get("job_id"), item.get("status"),
+                item.get("exit_code"), item.get("command")))
+    elif "output" in payload:
+        print(payload["output"], end="")
+    else:
+        print("%s  %s  exit=%s  output=%sB" % (
+            payload.get("job_id"), payload.get("status"),
+            payload.get("exit_code"), payload.get("output_bytes")))
+
+
+def cmd_job(args) -> int:
+    payload: Dict[str, Any] = {"job_id": args.job_id}
+    if args.action == "log":
+        payload["offset"] = args.offset
+        payload["limit"] = args.limit
+    elif args.action == "wait":
+        payload["timeout"] = args.timeout
+    response = client.job(args.action, **payload)
+    return _emit(response, args.human, _render_job)
 
 
 def cmd_unlock(args) -> int:
@@ -445,9 +479,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("exec", help="在会话中执行命令（保持 cwd/env）")
     p.add_argument("--session", default=None)
-    p.add_argument("--timeout", type=float, default=30)
+    p.add_argument("--timeout", type=float, default=120)
     p.add_argument("--max-output", type=int, default=262144)
-    p.add_argument("--force", action="store_true", help="模式3 下强制执行高危命令")
+    p.add_argument("--force", action="store_true", help="（已停用）高危命令必须由用户在启动器弹窗批准")
+    p.add_argument("--background", action="store_true",
+                   help="后台执行长命令，立即返回 job_id（用 rsh job status/log/wait/kill 查询）")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--file", dest="command_file", default=None, metavar="PATH",
                         help="从本地脚本文件读取命令（避免多层引号转义；CRLF 自动转 LF）")
@@ -497,6 +533,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", default=None)
     add_common(p)
     p.set_defaults(func=cmd_get)
+
+    p = sub.add_parser("job", help="后台任务管理：list / status / log / wait / kill")
+    p.add_argument("action", choices=["list", "status", "log", "wait", "kill"])
+    p.add_argument("job_id", nargs="?", default="", help="任务 ID（list 时省略）")
+    p.add_argument("--offset", type=int, default=0, help="log 起始字节偏移")
+    p.add_argument("--limit", type=int, default=262144, help="log 最大字节数")
+    p.add_argument("--timeout", type=float, default=60, help="wait 等待秒数")
+    add_common(p)
+    p.set_defaults(func=cmd_job)
 
     p = sub.add_parser("daemon", help="查看/停止守护进程（启动请用 rsh start 或双击启动器）")
     p.add_argument("action", choices=["start", "stop", "status", "restart"])

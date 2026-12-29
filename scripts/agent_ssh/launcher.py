@@ -20,7 +20,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional
 
-from . import __version__, devices, util
+from . import __version__, devices, redact, util
 from . import client
 from .daemon import Daemon
 from .ssh_session import SessionError
@@ -227,6 +227,17 @@ def _remember(entry: Optional[Dict[str, Any]], spec: Dict[str, Any]) -> None:
 
 
 # -- live audit -------------------------------------------------------------
+def _console_approval(command: str, reason: str) -> bool:
+    """Human approval for dangerous commands in the console launcher."""
+    print("\n[高危命令审批] %s" % (reason or "该命令命中高危模式"))
+    print(redact.redact_command(command, max_chars=1200))
+    try:
+        answer = input("允许执行本次？(y/N) ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return answer in ("y", "yes")
+
+
 def _make_reporter() -> Any:
     def report(line: str) -> None:
         print(line, flush=True)
@@ -287,6 +298,7 @@ def main() -> int:
         print("\n正在连接 %s@%s:%s（模式%d）……" % (spec["user"], spec["host"], spec["port"], spec["mode"]))
         daemon = Daemon()
         daemon.on_event = _make_reporter()
+        daemon.on_approval = _console_approval
         try:
             info = daemon._open(spec)
         except (client.RshError, SessionError) as exc:

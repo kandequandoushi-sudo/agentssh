@@ -3,7 +3,9 @@
 Double-click ``启动rsh.cmd`` → this window.  Pick a saved device on the left
 (or fill in IP / user / password) and press **连接**; the daemon then runs in a
 background thread of this process and every agent request is printed live in
-the audit panel.  Closing the window disconnects SSH and stops the daemon.
+the audit panel.  Closing the window asks on first use whether to hide to the
+system tray (keeping the daemon and SSH session alive) or quit and disconnect;
+the choice is remembered and can be changed in the "⚙ 设置" page.
 
 The window paints the wallpaper with a frosted-glass layout; the default
 wallpaper is bundled in ``agent_ssh/assets`` and the "⚙ 设置" page lets the user
@@ -16,6 +18,7 @@ The console launcher (``rsh start --console``) is kept as a fallback.
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import queue
 import sys
@@ -33,9 +36,13 @@ try:  # Pillow is bundled in the packaged executables; optional for source runs
 except Exception:  # pragma: no cover - exercised only on Pillow-less installs
     _PIL_OK = False
 
-from . import __version__, client, devices, util
+from . import __version__, client, devices, redact, util
+try:  # tray is Windows-only (ctypes.wintypes); keep GUI importable elsewhere
+    from . import tray
+except Exception:  # pragma: no cover
+    tray = None
 from .daemon import Daemon
-from .form import parse_form
+from .form import compute_layout, parse_form
 from .ssh_session import SessionError  # noqa: F401  (kept for callers)
 
 # -- palette -----------------------------------------------------------------
@@ -66,6 +73,16 @@ MODE_BADGE = {
     4: ("#FCEBEC", "#AE444B"),
 }
 
+CLOSE_ASK = "ask"
+CLOSE_TRAY = "tray"
+CLOSE_QUIT = "quit"
+CLOSE_BEHAVIORS = (CLOSE_ASK, CLOSE_TRAY, CLOSE_QUIT)
+CLOSE_LABELS = {
+    CLOSE_ASK: "每次询问",
+    CLOSE_TRAY: "挂到托盘",
+    CLOSE_QUIT: "直接退出",
+}
+
 def _rsh_command_hint() -> str:
     """Full path of rsh.cmd for the current install location (for the agent prompt)."""
     candidates: List[str] = []
@@ -91,7 +108,7 @@ def build_agent_prompt() -> str:
         + cmd_hint + "。\n"
         "2. 如果返回 DAEMON_NOT_RUNNING（或没有会话），说明我还没在启动器里连接设备："
         "请提醒我双击「rsh 启动器」，输入 IP、用户名、密码，选好权限模式后点「连接」，"
-        "并保持窗口打开。\n"
+        "并保持启动器运行（可挂到系统托盘后台，不要点「断开并停止」）。\n"
         "3. 连接就绪后，用 `rsh exec \"命令\"` 在远端持久会话中执行命令"
         "（默认 JSON 输出，判断 ok==true 且 exit_code==0）；"
         "传文件用 `rsh put 本地 远端`，下载用 `rsh get 远端 本地`。\n"
@@ -306,6 +323,10 @@ class LauncherApp:
         self._fonts: Dict[tuple, "tkfont.Font"] = {}
 
         self._ui_settings = self._read_ui_settings()
+        self._close_behavior = self._read_close_behavior()
+        self._tray: Optional[Any] = None
+        self._approval_done: Optional[threading.Event] = None
+        self.audit_records: List[Dict[str, Any]] = []
         self._wallpaper_custom = False
         self._wallpaper_path = _asset_path("assets/wallpaper.jpg")
         self._wallpaper_pil: Optional["Image.Image"] = None
@@ -320,9 +341,9 @@ class LauncherApp:
         except Exception:
             pass
         root.geometry("1220x850")
-        root.minsize(1080, 820)
+        root.minsize(900, 820)
         root.configure(bg="#0B2423")
-        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        root.protocol("WM_DELETE_WINDOW", self.on_request_close)
 
         self.var_name = tk.StringVar()
         self.var_host = tk.StringVar()
@@ -353,6 +374,267 @@ class LauncherApp:
     def _read_ui_settings(self) -> Dict[str, Any]:
         data = util.read_json(util.app_path("ui.json"), {})
         return dict(data) if isinstance(data, dict) else {}
+
+    def _read_close_behavior(self) -> str:
+        value = self._ui_settings.get("close_behavior")
+        return value if value in CLOSE_BEHAVIORS else CLOSE_ASK
+
+    def _set_close_behavior(self, behavior: str, redraw: bool = True) -> None:
+        if behavior not in CLOSE_BEHAVIORS:
+            return
+        self._close_behavior = behavior
+        try:
+            self._ui_settings = self._read_ui_settings()
+            self._ui_settings["close_behavior"] = behavior
+            util.write_json(util.app_path("ui.json"), self._ui_settings)
+        except Exception as exc:
+            self.append_log("保存关闭方式失败：%s" % exc, "warn")
+        if redraw and not self.closing and self._layout is not None:
+            self._redraw_ui()
+            self._position_widgets()
+
+    def _ask_close_behavior(self) -> Optional[str]:
+        """First close: ask whether to hide to tray or quit, then remember it."""
+        result: List[Optional[str]] = [None]
+        dlg = tk.Toplevel(self.root)
+        dlg.title("关闭 rsh 启动器")
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.configure(bg="#F4FBF8")
+        try:
+            dlg.iconbitmap(_asset_path("assets/rsh.ico"))
+        except Exception:
+            pass
+        frame = tk.Frame(dlg, bg="#F4FBF8", padx=22, pady=18)
+        frame.pack(fill="both", expand=True)
+        tk.Label(frame, text="关闭窗口时怎么做？", bg="#F4FBF8", fg=INK,
+                 font=(FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(frame, text=(
+            "挂到托盘：窗口隐藏，SSH 会话与守护进程继续运行，智能体仍可执行命令。\n"
+            "直接退出：断开 SSH 并停止守护进程，智能体将无法继续操作。\n\n"
+            "选择后会记住，之后可在「⚙ 设置」里随时修改。"
+        ), bg="#F4FBF8", fg=MUTED, font=(FONT, 9), justify="left",
+           anchor="w").pack(anchor="w", pady=(8, 14))
+
+        def choose(behavior: str) -> None:
+            result[0] = behavior
+            dlg.destroy()
+
+        row = tk.Frame(frame, bg="#F4FBF8")
+        row.pack(fill="x")
+        tk.Button(row, text="挂到托盘后台运行", command=lambda: choose(CLOSE_TRAY),
+                  bg=ACCENT, fg="#FFFFFF", activebackground=ACCENT_DARK,
+                  activeforeground="#FFFFFF", relief="flat", bd=0,
+                  font=(FONT, 9, "bold"), padx=14, pady=8,
+                  cursor="hand2").pack(side="left", padx=(0, 8))
+        tk.Button(row, text="直接退出", command=lambda: choose(CLOSE_QUIT),
+                  bg="#F1F9F6", fg="#2E554D", activebackground="#DFF1EB",
+                  relief="flat", bd=0, font=(FONT, 9, "bold"), padx=14, pady=8,
+                  cursor="hand2").pack(side="left", padx=(0, 8))
+        tk.Button(row, text="取消", command=dlg.destroy, bg="#F1F9F6",
+                  fg=MUTED, relief="flat", bd=0, font=(FONT, 9), padx=12,
+                  pady=8, cursor="hand2").pack(side="left")
+
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_width()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_height()) // 2
+        dlg.geometry("+%d+%d" % (max(0, x), max(0, y)))
+        dlg.grab_set()
+        dlg.focus_force()
+        try:
+            self.root.wait_window(dlg)
+        except Exception:
+            pass
+        return result[0]
+
+    def _request_approval(self, command: str, reason: str) -> bool:
+        """Called on the daemon thread; asks the user via the Tk main loop."""
+        result = {"approved": False}
+        done = threading.Event()
+        self._approval_done = done
+        self.queue.put(("approval", (command, reason, result, done)))
+        try:
+            done.wait(timeout=180)
+        except Exception:
+            return False
+        finally:
+            if self._approval_done is done:
+                self._approval_done = None
+        return bool(result["approved"])
+
+    def _show_approval_dialog(self, command: str, reason: str, result: Dict[str, Any],
+                              done: threading.Event) -> None:
+        if self.closing:
+            done.set()
+            return
+        dlg = tk.Toplevel(self.root)
+        dlg.title("高危命令审批")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        dlg.configure(bg="#FFF8F5")
+        try:
+            dlg.iconbitmap(_asset_path("assets/rsh.ico"))
+        except Exception:
+            pass
+        frame = tk.Frame(dlg, bg="#FFF8F5", padx=20, pady=16)
+        frame.pack(fill="both", expand=True)
+        tk.Label(frame, text="⚠ 智能体请求执行高危命令", bg="#FFF8F5", fg=ERR,
+                 font=(FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(frame, text=reason or "该命令命中高危模式，需要你亲自确认。",
+                 bg="#FFF8F5", fg=MUTED, font=(FONT, 9), justify="left",
+                 anchor="w").pack(anchor="w", pady=(8, 6))
+        box = tk.Text(frame, height=5, width=66, bg="#0A2223", fg="#E6F5F0",
+                      font=(MONO, 9), relief="flat", bd=0, wrap="word")
+        box.insert("1.0", redact.redact_command(command, max_chars=1200))
+        box.configure(state="disabled")
+        box.pack(fill="both", pady=(0, 10))
+        tk.Label(frame, text="仅批准这一条命令；拒绝后智能体不能自行用 --force 绕过。",
+                 bg="#FFF8F5", fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(0, 12))
+
+        def choose(approved: bool) -> None:
+            result["approved"] = approved
+            try:
+                dlg.destroy()
+            except Exception:
+                pass
+            done.set()
+
+        row = tk.Frame(frame, bg="#FFF8F5")
+        row.pack(fill="x")
+        tk.Button(row, text="允许执行本次", command=lambda: choose(True),
+                  bg=ERR, fg="#FFFFFF", activebackground="#9E3A3E",
+                  relief="flat", bd=0, font=(FONT, 9, "bold"), padx=14, pady=8,
+                  cursor="hand2").pack(side="left", padx=(0, 8))
+        tk.Button(row, text="拒绝", command=lambda: choose(False),
+                  bg="#F1F9F6", fg="#2E554D", relief="flat", bd=0,
+                  font=(FONT, 9, "bold"), padx=16, pady=8,
+                  cursor="hand2").pack(side="left")
+        dlg.protocol("WM_DELETE_WINDOW", lambda: choose(False))
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_width()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_height()) // 2
+        dlg.geometry("+%d+%d" % (max(0, x), max(0, y)))
+        dlg.grab_set()
+        dlg.focus_force()
+        self.append_log("等待用户批准高危命令：%s" % redact.redact_command(command, 120), "warn")
+
+    def _on_audit(self, record: Dict[str, Any]) -> None:
+        self.audit_records.append(record)
+        if len(self.audit_records) > 2000:
+            del self.audit_records[:len(self.audit_records) - 2000]
+
+    def export_audit_jsonl(self) -> None:
+        if not self.audit_records:
+            self._show_toast("暂无可导出的审计记录")
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.root, title="导出审计日志（JSONL）",
+            defaultextension=".jsonl", initialfile="rsh-audit.jsonl",
+            filetypes=[("JSONL 审计日志", "*.jsonl"), ("所有文件", "*.*")])
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                for rec in self.audit_records:
+                    fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception as exc:
+            messagebox.showerror("导出失败", "无法写入审计文件：%s" % exc)
+            return
+        self._show_toast("已导出 %d 条审计记录" % len(self.audit_records))
+
+    def _ask_busy_close(self) -> Optional[str]:
+        """Second confirmation when quitting while an agent command is running."""
+        result: List[Optional[str]] = [None]
+        dlg = tk.Toplevel(self.root)
+        dlg.title("命令正在运行")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        dlg.configure(bg="#F4FBF8")
+        try:
+            dlg.iconbitmap(_asset_path("assets/rsh.ico"))
+        except Exception:
+            pass
+        frame = tk.Frame(dlg, bg="#F4FBF8", padx=22, pady=18)
+        frame.pack(fill="both", expand=True)
+        tk.Label(frame, text="智能体命令正在执行", bg="#F4FBF8", fg=INK,
+                 font=(FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(frame, text=(
+            "现在直接退出会立刻中断正在运行的命令。\n"
+            "建议挂到托盘后台运行，等命令结束后再退出。"
+        ), bg="#F4FBF8", fg=MUTED, font=(FONT, 9), justify="left",
+           anchor="w").pack(anchor="w", pady=(8, 14))
+
+        def choose(behavior: Optional[str]) -> None:
+            result[0] = behavior
+            dlg.destroy()
+
+        row = tk.Frame(frame, bg="#F4FBF8")
+        row.pack(fill="x")
+        tk.Button(row, text="挂到托盘等待", command=lambda: choose(CLOSE_TRAY),
+                  bg=ACCENT, fg="#FFFFFF", activebackground=ACCENT_DARK,
+                  relief="flat", bd=0, font=(FONT, 9, "bold"), padx=14, pady=8,
+                  cursor="hand2").pack(side="left", padx=(0, 8))
+        tk.Button(row, text="仍然退出", command=lambda: choose(CLOSE_QUIT),
+                  bg="#FFF1F0", fg=ERR, relief="flat", bd=0,
+                  font=(FONT, 9, "bold"), padx=14, pady=8,
+                  cursor="hand2").pack(side="left", padx=(0, 8))
+        tk.Button(row, text="取消", command=lambda: choose(None),
+                  bg="#F1F9F6", fg=MUTED, relief="flat", bd=0,
+                  font=(FONT, 9), padx=12, pady=8, cursor="hand2").pack(side="left")
+        dlg.protocol("WM_DELETE_WINDOW", lambda: choose(None))
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_width()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_height()) // 2
+        dlg.geometry("+%d+%d" % (max(0, x), max(0, y)))
+        dlg.grab_set()
+        dlg.focus_force()
+        try:
+            self.root.wait_window(dlg)
+        except Exception:
+            pass
+        return result[0]
+
+    def _hide_to_tray(self) -> None:
+        if self._tray is None:
+            if tray is None:
+                messagebox.showwarning(
+                    "无法挂到托盘", "当前系统不支持托盘图标，将直接退出并断开连接。")
+                self.quit_app()
+                return
+            tip = "rsh 已连接 · 双击恢复窗口" if self.connected else "rsh 远程 SSH 启动器"
+            icon = tray.TrayIcon(_asset_path("assets/rsh.ico"), tip)
+            if not icon.start():
+                messagebox.showwarning(
+                    "无法挂到托盘", "当前系统无法创建托盘图标，将直接退出并断开连接。")
+                self.quit_app()
+                return
+            self._tray = icon
+        self.root.withdraw()
+        self.append_log("已挂到托盘后台运行，SSH 会话与守护进程继续；双击托盘图标恢复窗口", "info")
+
+    def _restore_from_tray(self) -> None:
+        self.root.deiconify()
+        self.root.lift()
+        try:
+            self.root.attributes("-topmost", True)
+            self.root.after(150, lambda: self.root.attributes("-topmost", False))
+        except Exception:
+            pass
+        self.append_log("已从托盘恢复窗口", "info")
+
+    def _drain_tray_events(self) -> None:
+        if self._tray is None:
+            return
+        while True:
+            try:
+                event = self._tray.events.get_nowait()
+            except queue.Empty:
+                break
+            if event == "show":
+                self._restore_from_tray()
+            elif event == "quit":
+                self.quit_app()
+                break
 
     def _load_initial_wallpaper(self) -> None:
         if not _PIL_OK:
@@ -663,32 +945,9 @@ class LauncherApp:
         }
 
     def _compute_layout(self, w: int, h: int) -> Dict[str, Any]:
-        margin = 22 if w >= 1120 else 16
-        header_h = 66
-        gap = 14
-        top, bottom = header_h, h - margin
-        content_h = max(100, bottom - top)
-        left_w = max(278, min(390, int(w * 0.255)))
-        right_w = max(430, min(560, int(w * 0.365)))
-        device_x1, device_x2 = margin, margin + left_w
-        devices_h = max(350, min(450, int(content_h * 0.54)))
-        left = (device_x1, top, device_x2, top + devices_h)
-        log = (device_x1, top + devices_h + gap, device_x2, bottom)
-        form = (w - margin - right_w, top, w - margin, bottom)
-        lx1, ly1, lx2, ly2 = left
-        foot_btn_y = ly2 - 78
-        device_list = (lx1 + 14, ly1 + 58, lx2 - 14, foot_btn_y - 12)
-        return {
-            "margin": margin,
-            "w": w, "h": h,
-            "left": left,
-            "form": form,
-            "log": log,
-            "device_list": device_list,
-            "device_buttons_y": foot_btn_y,
-            "device_hint_y": ly2 - 24,
-            "form_geo": self._compute_form_geometry(form),
-        }
+        layout = compute_layout(w, h)
+        layout["form_geo"] = self._compute_form_geometry(layout["form"])
+        return layout
 
     def _log_inner_rect(self) -> Tuple[float, float, float, float]:
         assert self._layout is not None
@@ -929,7 +1188,7 @@ class LauncherApp:
                            fill="#082322", font=(FONT, 15, "bold"), tags=("ui",))
         canvas.create_text(tx, 24, text="rsh 远程 SSH", anchor="w",
                            fill="#FFFFFF", font=(FONT, 15, "bold"), tags=("ui",))
-        subtitle = "持久会话 · 全程审计 · 智能体的每条命令实时可见 · 关窗即断开"
+        subtitle = "持久会话 · 全程审计 · 智能体的每条命令实时可见 · 可挂托盘后台运行"
         canvas.create_text(tx + 1, 48, text=subtitle, anchor="w", fill="#082322",
                            font=(FONT, 8), tags=("ui",))
         canvas.create_text(tx, 47, text=subtitle, anchor="w", fill="#D9EEE8",
@@ -976,7 +1235,7 @@ class LauncherApp:
                            font=(FONT, 15, "bold"), tags=("ui",))
         canvas.create_text(tx, 24, text="设置", anchor="w", fill="#FFFFFF",
                            font=(FONT, 15, "bold"), tags=("ui",))
-        subtitle = "壁纸 · 使用说明 · 智能体提示词"
+        subtitle = "壁纸 · 关闭方式 · 使用说明 · 智能体提示词"
         canvas.create_text(tx + 1, 48, text=subtitle, anchor="w", fill="#082322",
                            font=(FONT, 8), tags=("ui",))
         canvas.create_text(tx, 47, text=subtitle, anchor="w", fill="#D9EEE8",
@@ -991,6 +1250,7 @@ class LauncherApp:
                            font=(FONT, 8, "bold"), tags=("ui",))
 
         self._draw_settings_wallpaper(left)
+        self._draw_settings_close_behavior(left)
         self._draw_settings_help(help_rect)
 
     def _draw_settings_wallpaper(self, rect: Tuple[float, float, float, float]) -> None:
@@ -998,9 +1258,9 @@ class LauncherApp:
         lx1, ly1, lx2, ly2 = rect
         pad = 24
         avail = lx2 - lx1 - pad * 2
-        preview_h = max(130, int(avail * 0.56))
+        preview_h = max(110, min(175, int(avail * 0.48)))
         block_h = preview_h + 236
-        start_y = ly1 + max(24, (ly2 - ly1 - block_h) / 2 - 6)
+        start_y = ly1 + 18
         canvas.create_text(lx1 + pad, start_y + 16, text="壁纸", anchor="w",
                            fill=INK, font=(FONT, 13, "bold"), tags=("ui",))
         canvas.create_text(lx1 + pad, start_y + 42,
@@ -1048,6 +1308,35 @@ class LauncherApp:
                            fill=MUTED, font=(FONT, 8), width=avail,
                            tags=("ui",))
 
+    def _draw_settings_close_behavior(self, rect: Tuple[float, float, float, float]) -> None:
+        canvas = self.canvas
+        lx1, ly1, lx2, ly2 = rect
+        pad = 24
+        avail = lx2 - lx1 - pad * 2
+        top = ly2 - 166
+        canvas.create_line(lx1 + pad, top - 14, lx2 - pad, top - 14,
+                           fill="#D3E9E1", width=1, tags=("ui",))
+        canvas.create_text(lx1 + pad, top + 10, text="关闭窗口时", anchor="w",
+                           fill=INK, font=(FONT, 12, "bold"), tags=("ui",))
+        canvas.create_text(lx1 + pad, top + 36,
+                           text="点右上角 × 时的行为，避免误关中断正在运行的命令",
+                           anchor="w", fill=MUTED, font=(FONT, 8), tags=("ui",))
+        gap = 8
+        btn_w = (avail - 2 * gap) / 3.0
+        btn_y1, btn_y2 = top + 56, top + 94
+        for i, behavior in enumerate(CLOSE_BEHAVIORS):
+            x1 = lx1 + pad + i * (btn_w + gap)
+            self._draw_button(
+                x1, btn_y1, x1 + btn_w, btn_y2,
+                label=CLOSE_LABELS[behavior],
+                command=lambda b=behavior: self._set_close_behavior(b),
+                kind="primary" if self._close_behavior == behavior else "secondary",
+                radius=11, font=(FONT, 8, "bold"))
+        canvas.create_text(lx1 + pad, btn_y2 + 20,
+                           text="挂到托盘时 SSH 会话继续，双击托盘图标恢复窗口；右键可退出",
+                           anchor="w", fill=MUTED, font=(FONT, 8),
+                           width=avail, tags=("ui",))
+
     def _draw_settings_help(self, rect: Tuple[float, float, float, float]) -> None:
         canvas = self.canvas
         rx1, ry1, rx2, ry2 = rect
@@ -1059,8 +1348,8 @@ class LauncherApp:
         steps = [
             ("选择设备", "在左侧点选已保存设备，或在右侧填写 IP / 用户名 / 密码。"),
             ("选择权限", "按需要选择模式：1 只读 / 2 工作目录 / 3 受控 / 4 完全，确认后点「连接」。"),
-            ("保持窗口", "连接后不要关闭窗口：智能体的每条命令都会实时显示在左下角「智能体活动」。"),
-            ("断开连接", "点「断开并停止」或关闭窗口，即断开 SSH 并停止守护进程。"),
+            ("保持运行", "连接后保持启动器运行（可挂到托盘后台）：智能体的每条命令实时显示在左下角「智能体活动」。"),
+            ("断开连接", "点「断开并停止」即断开 SSH 并停止守护进程；点右上角 × 的行为由「关闭窗口时」设置决定。"),
         ]
         cur = ry1 + 60
         for idx, (title, detail) in enumerate(steps, 1):
@@ -1476,7 +1765,10 @@ class LauncherApp:
                            outline="", tags=("ui",))
         canvas.create_text(x1 + 32, cy, text="智能体活动", anchor="w",
                            fill="#F2FBF8", font=(FONT, 11, "bold"), tags=("ui",))
+        export_rect = (x2 - 116, y1 + 11, x2 - 70, y1 + 37)
         clear_rect = (x2 - 62, y1 + 11, x2 - 14, y1 + 37)
+        self._draw_button(*export_rect, label="导出", command=self.export_audit_jsonl,
+                          kind="log_ghost", radius=10, font=(FONT, 8))
         self._draw_button(*clear_rect, label="清空", command=self.clear_log,
                           kind="log_ghost", radius=10, font=(FONT, 8))
         path_font = (FONT, 8)
@@ -1744,6 +2036,8 @@ class LauncherApp:
     def _connect_worker(self, spec: Dict[str, Any]) -> None:
         daemon = Daemon()
         daemon.on_event = self.audit
+        daemon.on_approval = self._request_approval
+        daemon.on_audit = self._on_audit
         # Publish the handle before the (slow) SSH connect so closing the window
         # mid-connect still stops the daemon instead of orphaning it.
         self.daemon = daemon
@@ -1772,16 +2066,57 @@ class LauncherApp:
         if self.daemon is not None:
             self.daemon.stop_event.set()
 
-    def on_close(self) -> None:
+    def on_request_close(self) -> None:
+        """Handle the window close button (tray / quit / first-time prompt)."""
+        if self.closing:
+            return
+        choice = self._close_behavior
+        if choice == CLOSE_ASK:
+            choice = self._ask_close_behavior()
+            if choice is None:
+                return
+            self._set_close_behavior(choice, redraw=False)
+        if choice == CLOSE_TRAY:
+            self._hide_to_tray()
+            return
+        if self.daemon is not None and self.daemon.busy:
+            busy_choice = self._ask_busy_close()
+            if busy_choice is None:
+                return
+            if busy_choice == CLOSE_TRAY:
+                self._hide_to_tray()
+                return
+        self.quit_app()
+
+    def quit_app(self) -> None:
+        if self.closing:
+            return
         self.closing = True
+        if self._approval_done is not None:
+            self._approval_done.set()
+            self._approval_done = None
+        if self._tray is not None:
+            try:
+                self._tray.stop()
+            except Exception:
+                pass
+            self._tray = None
         if self.daemon is not None:
             self.daemon.stop_event.set()
         if self.worker is not None:
             self.worker.join(timeout=5)
-        self.root.destroy()
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
 
     # -- event pump --------------------------------------------------------
     def _pump(self) -> None:
+        if self.closing:
+            return
+        self._drain_tray_events()
+        if self.closing:
+            return
         try:
             while True:
                 kind, payload = self.queue.get_nowait()
@@ -1791,6 +2126,8 @@ class LauncherApp:
                     self._on_opened(payload)
                 elif kind == "error":
                     self._on_error(payload)
+                elif kind == "approval":
+                    self._show_approval_dialog(*payload)
                 elif kind == "stopped":
                     self._on_stopped()
         except queue.Empty:
@@ -1801,7 +2138,7 @@ class LauncherApp:
         self.connected = True
         self.connect_enabled = False
         self.stop_enabled = True
-        self.set_status("已连接 %s@%s:%s · 模式%s · 关闭窗口即断开" % (
+        self.set_status("已连接 %s@%s:%s · 模式%s · 关闭窗口可挂托盘后台运行" % (
             info.get("user"), info.get("host"), info.get("port"), info.get("mode")), "ok")
         self.append_log("已连接 %s@%s:%s · 模式%s · 会话 %s" % (
             info.get("user"), info.get("host"), info.get("port"),

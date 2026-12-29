@@ -24,11 +24,13 @@ import sys
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from typing import Any, Callable, Dict, List, Optional
 
 from . import __version__, util
 from .client import LAUNCH_HINT
 from .policy import Decision, Policy
+from .redact import redact_command
 from .ssh_session import SessionDead, SessionError, ShellSession
 
 MAX_REQUEST = 16 * 1024 * 1024
@@ -117,6 +119,33 @@ class Daemon:
         # human-readable line per agent request so the user can watch exactly
         # what the agent runs.  None when the daemon is hosted head-less.
         self.on_event: Optional[Callable[[str], None]] = None
+        # Optional synchronous human-approval callback for dangerous commands.
+        # Must be supplied by the launcher; when absent, dangerous commands are
+        # refused (agents can never approve their own commands).
+        self.on_approval: Optional[Callable[[str, str], bool]] = None
+        # Optional structured audit sink (JSONL export in the launcher).
+        self.on_audit: Optional[Callable[[Dict[str, Any]], None]] = None
+        self.busy = False
+        self.jobs: Dict[str, Any] = {}
+        self.job_seq = 0
+
+    @contextmanager
+    def _busy_guard(self):
+        self.busy = True
+        try:
+            yield
+        finally:
+            self.busy = False
+
+    def _request_approval(self, command: str, reason: str) -> bool:
+        """Ask the human in the launcher to approve one dangerous command."""
+        callback = self.on_approval
+        if callback is None:
+            return False
+        try:
+            return bool(callback(command, reason))
+        except Exception:
+            return False
 
     # -- session lifecycle -------------------------------------------------
     def _set_meta(self, name: str, session: ShellSession) -> None:
@@ -314,20 +343,35 @@ class Daemon:
     def op_exec(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         name = self._session_name(payload)
         command = payload.get("command") or ""
-        timeout = float(payload.get("timeout") or 30)
+        timeout = float(payload.get("timeout") or 120)
         try:
             max_output = int(payload.get("max_output") or 262144)
         except (TypeError, ValueError):
             max_output = 262144
         max_output = max(4096, min(max_output, 4 * 1024 * 1024))
-        force = bool(payload.get("force"))
         if not command.strip():
             raise RshError("command 不能为空", "BAD_REQUEST")
 
-        with self.lock:
+        with self.lock, self._busy_guard():
             session = self._ensure(name)
             policy = self._policy(session)
-            decision = policy.check(command, force=force)
+            # Client-supplied "force" is deliberately ignored: only a human
+            # approval in the launcher can release a dangerous command.
+            decision = policy.check(command, force=False)
+            if decision.code == "DANGEROUS_COMMAND":
+                if not self._request_approval(command, decision.message or "高危命令"):
+                    return {
+                        "ok": False,
+                        "session": name,
+                        "error": {
+                            "code": "DANGEROUS_DENIED",
+                            "message": "高危命令未获用户批准，已拒绝执行",
+                            "hint": "请在启动器窗口手动批准，或让用户自己执行；智能体不能自行用 --force 绕过",
+                        },
+                        "mode": session.mode,
+                        "cwd": session.cwd,
+                    }
+                decision = policy.check(command, force=True)
             if not decision.allowed:
                 return {
                     "ok": False,
@@ -353,6 +397,37 @@ class Daemon:
                     "mode": session.mode,
                     "cwd": session.cwd,
                 }
+
+            if payload.get("background"):
+                if decision.needs_sudo:
+                    return {
+                        "ok": False,
+                        "session": name,
+                        "error": {
+                            "code": "SUDO_BACKGROUND_UNSUPPORTED",
+                            "message": "后台任务无法自动输入 sudo 密码",
+                            "hint": "需要 sudo 的命令请前台执行，或让用户先在模式3 下 unlock",
+                        },
+                        "mode": session.mode,
+                        "cwd": session.cwd,
+                    }
+                self.job_seq += 1
+                job_id = "job-%d" % self.job_seq
+                job = session.start_background(job_id, command, session.cwd, max_output)
+                self.jobs[job_id] = job
+                if len(self.jobs) > 100:
+                    old = [k for k, v in self.jobs.items() if v.info().get("done")][:len(self.jobs) - 100]
+                    for key in old:
+                        self.jobs.pop(key, None)
+                return _ok(
+                    job_id=job_id,
+                    status="running",
+                    session=name,
+                    mode=session.mode,
+                    cwd=session.cwd,
+                    command=redact_command(command, max_chars=160),
+                    hint="用 rsh job status/log/wait/kill %s 查询或控制" % job_id,
+                )
 
             sudo_password = None
             abort_on_prompt = True
@@ -453,6 +528,27 @@ class Daemon:
                 complete=result.complete,
                 root=session.root,
             )
+
+    def op_job(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        action = str(payload.get("action") or "list")
+        job_id = str(payload.get("job_id") or "")
+        with self.lock:
+            if action == "list":
+                return _ok(jobs=[v.info() for v in self.jobs.values()])
+            job = self.jobs.get(job_id)
+            if job is None:
+                raise RshError("找不到后台任务 %s" % job_id, "JOB_NOT_FOUND")
+            if action == "status":
+                return _ok(**job.info())
+            if action == "log":
+                return _ok(**job.read(payload.get("offset", 0), payload.get("limit", 262144)))
+            if action == "wait":
+                return _ok(**job.wait(payload.get("timeout", 60)))
+            if action == "kill":
+                info = job.kill()
+                info.pop("error", None)
+                return _ok(killed=True, **info)
+            raise RshError("未知 job 操作 %r" % action, "BAD_REQUEST")
 
     def op_unlock(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         name = self._session_name(payload)
@@ -607,6 +703,7 @@ class Daemon:
             "ping": lambda p: _ok(pong=True, version=__version__, pid=os.getpid(), port=self.port),
             "open": self.op_open,
             "exec": self.op_exec,
+            "job": self.op_job,
             "unlock": self.op_unlock,
             "set_mode": self.op_set_mode,
             "close": self.op_close,
@@ -636,10 +733,11 @@ class Daemon:
         elapsed = time.time() - started
         stamp = time.strftime("%H:%M:%S")
         if op == "exec":
-            command = " ".join(str(payload.get("command") or "").split())
-            if len(command) > 110:
-                command = command[:110] + "…"
-            summary = command
+            summary = redact_command(payload.get("command") or "", max_chars=140)
+            if payload.get("background"):
+                summary = "[后台] " + summary
+        elif op == "job":
+            summary = "%s %s" % (payload.get("action") or "list", payload.get("job_id") or "")
         elif op == "put":
             summary = "%s -> %s%s" % (
                 payload.get("local_path"), payload.get("remote_path"),
@@ -652,6 +750,7 @@ class Daemon:
             summary = str(payload.get("session") or "")
         else:
             summary = ""
+        summary = redact_command(summary, max_chars=200)
 
         if exc is not None:
             state = "失败 %s" % (getattr(exc, "code", "") or exc.__class__.__name__)
@@ -674,6 +773,19 @@ class Daemon:
         if summary:
             line += "\n           %s" % summary
         self._emit(line)
+        sink = self.on_audit
+        if sink is not None:
+            try:
+                sink({
+                    "time": util.now_iso(),
+                    "op": op,
+                    "state": state,
+                    "duration_ms": int(elapsed * 1000),
+                    "summary": summary,
+                    "session": payload.get("session") or "",
+                })
+            except Exception:
+                pass
 
     def _emit(self, text: str) -> None:
         callback = self.on_event

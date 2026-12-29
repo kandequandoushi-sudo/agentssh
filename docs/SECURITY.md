@@ -42,7 +42,7 @@
 
 **承诺**：策略能识别的写路径必须落在 `--root` 内；`cd` 只接受一个普通目录且不能离开（后续命令按切换后的 cwd 判定）；符号链接逃逸用远端 `readlink -f` 校验，校验不可用则拒绝写入（fail-closed）；目录上传逐级 `lstat`，不穿过已有符号链接。
 
-已拦截：`sudo`、`apt`、`ssh/scp`、解释器内联代码与从 stdin/heredoc/管道读程序（`python3 -c`、`python3 -`、`bash -lc`、`bash -s`、`awk` 无脚本文件）、`command`/`builtin` 包装、`git` 的 `-C`/`-c`/`--git-dir`/`--work-tree`/全局 config 等写路径、`tar` 外部程序选项、`curl/wget/unzip/install/gzip/sort/sed/make/cmake` 的输出路径（含附着写法）、递归删除工作根或家目录（除非 `--force`）。
+已拦截：`sudo`、`apt`、`ssh/scp`、解释器内联代码与从 stdin/heredoc/管道读程序（`python3 -c`、`python3 -`、`bash -lc`、`bash -s`、`awk` 无脚本文件）、`command`/`builtin` 包装、`git` 的 `-C`/`-c`/`--git-dir`/`--work-tree`/全局 config 等写路径、`tar` 外部程序选项、`curl/wget/unzip/install/gzip/sort/sed/make/cmake` 的输出路径（含附着写法）、递归删除工作根或家目录（须用户在启动器批准）。
 
 **残余风险**：
 
@@ -63,10 +63,19 @@
 
 **残余风险**：等同于把 SSH 登录能力交给智能体。只用于一次性测试机或完全可信环境。
 
+## 高危命令审批（1.5.0 起）
+
+模式 2/3 命中 `DANGEROUS_PATTERNS` 或删除工作根/家目录时，守护进程**忽略客户端传入的 `force`**，改为通过 `on_approval` 请求用户在启动器弹窗（或控制台向导）确认：
+
+- 用户点「允许执行本次」才放行，仅对当前一条命令生效；拒绝或 180 秒超时返回 `DANGEROUS_DENIED`；
+- 无审批回调（如直接调用 Daemon）时一律拒绝，智能体无法自批；
+- CLI `--force` 已停用，MCP 不再暴露 `force` 字段；模式 4 本身无策略限制，无需审批。
+
 ## 审计
 
-- 启动器窗口实时打印每条 `exec/put/get/unlock/close`（时间、结果、耗时、命令原文）；
-- 同一记录追加到 `%USERPROFILE%\.rsh\daemon.log`，超过 2MB 轮转为 `daemon.log.1`；
+- 启动器窗口实时打印每条 `exec/put/get/unlock/close/job`（时间、结果、耗时、脱敏后的命令原文）；
+- 同一记录追加到 `%USERPROFILE%\.rsh\daemon.log`，超过 2MB 轮转为 `daemon.log.1`；可点「导出」保存结构化 JSONL；
+- `redact.py` 对 `Authorization: Bearer/Basic`、长选项密钥、敏感环境变量赋值、常见 token 前缀、URL 凭据与数据库 `-p` 密码打码为 `***`。脱敏是尽力而为的正则规则，不是形式化保证，敏感凭据仍建议通过文件或交互方式传入；
 - **只记录命令与元数据，不记录命令输出内容**；需要完整输出审计时请自行在远端开启 `auditd` / shell 历史。
 
 ## 已知的产品级风险
@@ -82,4 +91,4 @@
 
 ## 支持范围
 
-仅最新发布版本（当前 1.4.10）接受安全修复。旧版本请先升级。
+仅最新发布版本（当前 1.5.0）接受安全修复。旧版本请先升级。

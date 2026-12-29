@@ -26,22 +26,28 @@ def _tool(name: str, description: str, properties: Dict[str, Any], required: Lis
 
 TOOLS: List[Dict[str, Any]] = [
     _tool(
-        "ssh_open",
-        "（已停用）会话只能由用户创建：请让用户双击「启动rsh.cmd」（或在自己终端运行 rsh start），输入设备 IP/密码并选择权限模式。此工具只返回引导提示，不会建立连接。之后用 ssh_exec 即可。",
-        {},
-        [],
-    ),
-    _tool(
         "ssh_exec",
-        "在已打开的会话里执行一条 shell 命令并返回输出、退出码和当前目录。持久会话：cd/export 会保留到下一次调用。返回 JSON。",
+        "在已打开的会话里执行一条 shell 命令并返回输出、退出码和当前目录。持久会话：cd/export 会保留到下一次调用。高危命令需要用户在启动器弹窗批准，智能体不能自行放行。返回 JSON。",
         {
             "session": {"type": "string", "description": "会话名；只有一个会话时可省略"},
             "command": {"type": "string", "description": "要执行的命令，可包含管道、重定向、heredoc"},
-            "timeout": {"type": "number", "description": "超时秒数，默认 30"},
+            "timeout": {"type": "number", "description": "超时秒数，默认 120"},
             "max_output": {"type": "integer", "description": "最大输出字节数，默认 262144"},
-            "force": {"type": "boolean", "description": "模式3 下强制执行高危命令"},
+            "background": {"type": "boolean", "description": "后台执行长命令，立即返回 job_id"},
         },
         ["command"],
+    ),
+    _tool(
+        "ssh_job",
+        "后台任务管理：list / status / log / wait / kill。配合 ssh_exec(background=true) 使用。",
+        {
+            "action": {"type": "string", "enum": ["list", "status", "log", "wait", "kill"]},
+            "job_id": {"type": "string", "description": "任务 ID（list 时省略）"},
+            "offset": {"type": "integer", "description": "log 起始字节偏移"},
+            "limit": {"type": "integer", "description": "log 最大字节数"},
+            "timeout": {"type": "number", "description": "wait 等待秒数，默认 60"},
+        },
+        ["action"],
     ),
     _tool(
         "ssh_list",
@@ -56,18 +62,13 @@ TOOLS: List[Dict[str, Any]] = [
         ["session"],
     ),
     _tool(
-        "ssh_unlock",
-        "模式3：sudo 需要用户密码。此工具不能替用户输入，会返回请用户在自己终端执行 `rsh unlock --session <名字> --ask-pass` 的提示。",
-        {"session": {"type": "string"}},
-        ["session"],
-    ),
-    _tool(
         "ssh_upload",
         "把本机文件通过 SFTP 上传到远端（适合把脚本传上去再执行）。",
         {
             "session": {"type": "string"},
             "local_path": {"type": "string", "description": "本机文件路径"},
             "remote_path": {"type": "string", "description": "远端目标路径"},
+            "recursive": {"type": "boolean", "description": "递归上传目录并保持相对结构，默认 false"},
         },
         ["local_path", "remote_path"],
     ),
@@ -95,40 +96,31 @@ def _json_text(payload: Any) -> List[Dict[str, str]]:
 
 
 def _call_tool(name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
-    if name == "ssh_open":
-        return {
-            "ok": False,
-            "error": {
-                "code": "USER_LAUNCH_REQUIRED",
-                "message": "会话只能由用户创建，智能体不能自行 open",
-                "hint": client.LAUNCH_HINT,
-            },
-        }
     if name == "ssh_exec":
-        timeout = float(arguments.get("timeout") or 30)
+        timeout = float(arguments.get("timeout") or 120)
         payload: Dict[str, Any] = {
             "command": arguments.get("command") or "",
             "timeout": timeout,
             "max_output": int(arguments.get("max_output") or 262144),
-            "force": bool(arguments.get("force")),
+            "background": bool(arguments.get("background")),
         }
         if arguments.get("session"):
             payload["session"] = arguments["session"]
-        return client.call("exec", payload=payload, timeout=timeout + 40)
+        return client.exec_command(**payload)
+    if name == "ssh_job":
+        action = str(arguments.get("action") or "list")
+        job_id = str(arguments.get("job_id") or "")
+        extra: Dict[str, Any] = {}
+        if action == "log":
+            extra["offset"] = int(arguments.get("offset") or 0)
+            extra["limit"] = int(arguments.get("limit") or 262144)
+        elif action == "wait":
+            extra["timeout"] = float(arguments.get("timeout") or 60)
+        return client.job(action, job_id=job_id, **extra)
     if name == "ssh_list":
         return client.call("list")
     if name == "ssh_close":
         return client.call("close", payload={"session": arguments.get("session") or ""})
-    if name == "ssh_unlock":
-        session = arguments.get("session") or ""
-        return {
-            "ok": False,
-            "error": {
-                "code": "USER_ACTION_REQUIRED",
-                "message": "sudo 密码必须由用户手动输入，请让用户在自己的终端执行：rsh unlock --session %s --ask-pass" % session,
-                "hint": "解锁后 15 分钟内该会话的 sudo 命令可用",
-            },
-        }
     if name == "ssh_upload":
         return client.call(
             "put",
@@ -136,6 +128,7 @@ def _call_tool(name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
                 "session": arguments.get("session"),
                 "local_path": arguments.get("local_path") or "",
                 "remote_path": arguments.get("remote_path") or "",
+                "recursive": bool(arguments.get("recursive")),
             },
             timeout=600,
         )

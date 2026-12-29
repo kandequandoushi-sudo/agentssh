@@ -73,7 +73,7 @@ rsh exec "uname -a; whoami; pwd; uptime"
 - **持久会话**：`cd /tmp`、`export FOO=1` 会保留到下一次 `exec`（只要启动器窗口还开着）。
 - 命令里可以有 `; && || | > >> <<EOF`、多行、引号。
 - PowerShell 引号：外层双引号时 `$变量` 会先被 PowerShell 展开；含 `$` 的命令改用**单引号**或 here-string。
-- 长命令加 `--timeout 120`（默认 30 秒）；大输出加 `--max-output 1048576`（默认 256KB）。
+- 默认超时 120 秒；更长的命令用 `rsh exec --background "<命令>"` 启动后台任务，立即拿到 `job_id`，再用 `rsh job status/log/wait/kill <job_id>` 查询或控制；大输出加 `--max-output 1048576`（默认 256KB）或用后台任务分页读取 `rsh job log <job_id> --offset N`。
 - 也可以用 `--file <脚本路径>` 或 `--stdin` 传整段命令，避免多层引号转义。
 - 常驻服务用 `nohup ... &` 或 `systemctl`；不要用 `vim/top/less` 这类全屏程序（会占住会话）。
 
@@ -129,7 +129,7 @@ rsh put .\dist /home/pi/dist --recursive
 | `SESSION_NOT_FOUND` | 会话不存在（可能已 close 或启动器退出）；请用户重新拉起 |
 | `SESSION_DEAD` | 远端 shell 被命令杀掉；再执行一次会用启动时的密码自动重连（窗口需保持打开） |
 | `HOST_KEY_MISMATCH` | 设备重装/换密钥；确认后让用户删 `%USERPROFILE%\.rsh\known_hosts` 里对应条目 |
-| `DANGEROUS_COMMAND` | 模式 2/3 命中高危命令；确认用户真要执行再加 `--force` |
+| `DANGEROUS_DENIED` | 模式 2/3 命中高危命令，用户未批准；请让用户在启动器弹窗确认，不能自行用 `--force` 放行 |
 
 其它：`rsh` 找不到就用完整路径；TCP 不通就 ping / 确认 IP、端口、防火墙。
 
@@ -139,7 +139,7 @@ rsh put .\dist /home/pi/dist --recursive
 
 1. 不要重新安装、不要改/删 `%USERPROFILE%\.rsh` 下的文件（daemon.json、known_hosts 等）。
 2. **不要自己拉起守护进程、不要自己 `open` 会话、不要自己切模式、不要读取任何密码文件。** 这些全是用户的动作。
-3. 不要执行 `rm -rf /`、`mkfs*`、`dd` 写磁盘、`chmod -R 777 /`、关机/重启，除非用户明确要求；不要用 `--force` 绕。
+3. 不要执行 `rm -rf /`、`mkfs*`、`dd` 写磁盘、`chmod -R 777 /`、关机/重启，除非用户明确要求；`--force` 已停用，高危命令必须由用户在启动器弹窗批准。
 4. 不要把密码/token/私钥写进命令、脚本、日志或回答。
 5. 改远端配置前先备份；不确定路径先 `ls/cat` 确认。
 
@@ -162,7 +162,7 @@ rsh put .\dist /home/pi/dist --recursive
 
 > 已连上：`<用户名>@<IP>`，模式 `<N>`（由您在启动器中选定）。
 > 验证：`uname -a` 返回 `<...>`。
-> 接下来可直接执行：`rsh exec "..."`。保持启动器窗口打开即可；关闭即断开。
+> 接下来可直接执行：`rsh exec "..."`。保持启动器运行即可（可挂到系统托盘后台，不要点「断开并停止」）；托盘右键「断开并退出」或选择直接退出才会断开。
 
 ---
 

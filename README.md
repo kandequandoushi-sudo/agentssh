@@ -6,7 +6,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.4.10**（见 [`CHANGELOG.md`](docs/CHANGELOG.md)）
+当前版本：**1.5.0**（见 [`CHANGELOG.md`](docs/CHANGELOG.md)）
 
 图形启动器采用壁纸 + 磨砂玻璃三栏界面，内置默认壁纸；标题栏「更换壁纸」可换成本机任意 JPG / PNG / WebP / BMP / GIF 图片，设置保存在 `%USERPROFILE%\.rsh\ui.json`，「恢复默认」一键切回内置壁纸（自定义壁纸存放在 `%USERPROFILE%\.rsh\wallpapers\`）。
 
@@ -28,8 +28,8 @@
 | 模式 | 能力 | 典型场景 |
 |---|---|---|
 | 1 只读 | 只允许白名单查看命令；禁止写文件、`put` 上传、环境变量赋值、`sudo`、命令替换 | 先看，不改 |
-| 2 工作目录 | 写操作必须落在 `--root` 内；`readlink -f` 与上传 `lstat` 防符号链接逃逸；`cd` 只接受普通目录并跟踪切换；禁止 `sudo`/`apt`/`ssh`/解释器内联代码与 stdin 脚本 | 只改一个项目目录 |
-| 3 受控 | 什么都能干，但 sudo 需用户在自己终端 `rsh unlock --ask-pass` 手动输密码 | 日常运维 |
+| 2 工作目录 | 写操作必须落在 `--root` 内；`readlink -f` 与上传 `lstat` 防符号链接逃逸；`cd` 只接受普通目录并跟踪切换；禁止 `sudo`/`apt`/`ssh`/解释器内联代码与 stdin 脚本；高危删除须用户在启动器弹窗批准 | 只改一个项目目录 |
+| 3 受控 | 什么都能干，但 sudo 需用户在自己终端 `rsh unlock --ask-pass` 手动输密码；高危命令须用户在启动器弹窗批准 | 日常运维 |
 | 4 完全 | 什么都能干；仅当命令包含 sudo 段时自动喂密码，每条命令最多一次 | 一次性测试机 |
 
 模式 2 的 `--root` 默认是远端 HOME。**HOME 里有 `~/.ssh`、`~/.bashrc`**，想真正“只改项目”，请把工作目录填成项目子目录。
@@ -71,11 +71,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\install.ps1
 
 1. 双击桌面「rsh 启动器」（或安装目录下的 `rsh-gui.cmd`）；
 2. 选择已保存设备，或输入 IP / 用户名 / 密码，选权限模式，点「连接」；
-3. 保持窗口打开，让智能体读 [`AGENT_USAGE.md`](docs/AGENT_USAGE.md) 后直接用 `rsh exec`。
+3. 保持启动器运行（可挂到系统托盘后台），让智能体读 [`AGENT_USAGE.md`](docs/AGENT_USAGE.md) 后直接用 `rsh exec`。
+
+启动器窗口支持横向自由拉伸，左侧设备/日志栏与右侧连接设置栏会随窗口宽度同步变宽。首次点击右上角 × 时会询问「挂到托盘后台运行」（SSH 会话与守护进程继续，双击托盘图标恢复）还是「直接退出」，选择会记住并可在「⚙ 设置 → 关闭窗口时」随时修改。
 
 ```powershell
 rsh list
 rsh exec "ls -la" --session pi
+rsh exec --background "apt-get update && apt-get upgrade -y"   # 返回 job_id
+rsh job status job-1
+rsh job log job-1 --offset 0
+rsh job wait job-1 --timeout 300
 rsh put .\deploy.sh /home/pi/deploy.sh
 rsh get /home/pi/app.log .\app.log
 rsh doctor --human
@@ -107,7 +113,7 @@ rsh doctor --human
 pwsh -File scripts\run_tests.ps1
 ```
 
-离线单测覆盖策略、设备库、模式守卫、安全加固回归，共 60 项；真机端到端测试见 [`tests/README.md`](tests/README.md)。CI 在 Windows/Linux × Python 3.12/3.14 上运行同一套测试。
+离线单测覆盖策略、设备库、模式守卫、安全加固回归、审计脱敏、人工审批、后台任务与启动器行为，共 71 项；真机端到端测试见 [`tests/README.md`](tests/README.md)。CI 在 Windows/Linux × Python 3.12/3.14 上运行同一套测试。
 
 ## 安全
 
@@ -115,15 +121,16 @@ pwsh -File scripts\run_tests.ps1
 
 - 模式 1/2 是**策略层**防护，不是内核级沙箱；不可信代码请用容器/虚拟机。
 - 智能体始终看不到 SSH/sudo 密码明文（模式 4 的 sudo 密码仅存在于守护进程内存，且只对包含 sudo 段的命令生效，每条命令最多输入一次）。
-- 启动器窗口是审计面：智能体的每条命令都会显示并落盘。
+- 启动器窗口是审计面：智能体的每条命令都会显示并落盘，敏感片段自动脱敏，可导出 JSONL；
+- 模式 2/3 的高危命令必须由用户在启动器弹窗批准，`--force` 已停用，智能体不能自行放行。
 
 发现漏洞请私下联系维护者，不要直接开公开 issue。
 
 ## 版本管理
 
 - 语义化版本：`MAJOR.MINOR.PATCH`，版本号唯一来源是 `scripts/agent_ssh/__init__.py`；
-- 每个版本对应一个 annotated tag（如 `v1.4.10`）和 `docs/CHANGELOG.md` 条目；
-- 构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`、`*.exe`、`*.zip`）不进 Git。
+- 每个版本对应一个 annotated tag（如 `v1.5.0`）和 `docs/CHANGELOG.md` 条目；
+- 正式安装包按版本归档到 `Releases\<版本>\`（含 `SHA256SUMS.txt`）并随版本标签提交；中间构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`）不进 Git。
 
 ## 许可证
 

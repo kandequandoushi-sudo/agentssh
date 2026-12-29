@@ -1288,8 +1288,8 @@ class Policy:
         if is_dangerous(parsed.raw) and not force:
             return self._deny(
                 "DANGEROUS_COMMAND",
-                "命令命中高危模式（如删除整个目录），模式2 需要 --force 才执行",
-                "确认无误后加 --force",
+                "命令命中高危模式（如删除整个目录），需要用户在启动器中批准",
+                "请让用户在启动器弹窗中确认；智能体不能自行放行",
                 parsed,
             )
         if name in ("sudo", "su", "doas", "pkexec", "runuser"):
@@ -1359,8 +1359,8 @@ class Policy:
         if name in ("rm", "shred") and not force and self._deletes_root(name, args):
             return self._deny(
                 "DANGEROUS_COMMAND",
-                "命令会删除工作根目录或家目录（%s），模式2 需要 --force 才执行" % self.root,
-                "确认要清空工作目录后再加 --force；更推荐删除具体子目录",
+                "命令会删除工作根目录或家目录（%s），需要用户在启动器中批准" % self.root,
+                "请让用户在启动器弹窗中确认；更推荐删除具体子目录",
                 parsed,
             )
 
@@ -1743,8 +1743,8 @@ class Policy:
         if self.mode == 3 and is_dangerous(parsed.raw) and not force:
             return self._deny(
                 "DANGEROUS_COMMAND",
-                "命令命中高危模式（可能破坏系统），模式3 需要 --force 才执行",
-                "确认无误后加 --force，或让用户切到模式4",
+                "命令命中高危模式（可能破坏系统），需要用户在启动器中批准",
+                "请让用户在启动器弹窗中确认；智能体不能自行放行",
                 parsed,
             )
         return None

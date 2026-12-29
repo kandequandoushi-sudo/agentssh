@@ -593,6 +593,18 @@ class ShellSession:
 
 
     # -- helpers -----------------------------------------------------------
+    def start_background(self, job_id: str, command: str, cwd: str,
+                         max_output: int = 4 * 1024 * 1024):
+        """Start a long-running command on a detached SSH channel."""
+        from .jobs import BackgroundJob
+
+        if self.client is None:
+            raise SessionDead("SSH 会话未连接", "SESSION_DEAD")
+        job = BackgroundJob(job_id, command, cwd, max_output)
+        job.start(self.client)
+        self.last_used = time.time()
+        return job
+
     def run_simple(self, command: str, timeout: float = 15.0) -> ExecResult:
         return self.exec(command, timeout=timeout, max_output=65536)
 
