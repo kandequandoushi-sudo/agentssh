@@ -18,6 +18,7 @@ The console launcher (``rsh start --console``) is kept as a fallback.
 from __future__ import annotations
 
 import ctypes
+import gc
 import json
 import os
 import queue
@@ -151,7 +152,7 @@ def _round_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float,
         x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
         x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
     ]
-    return canvas.create_polygon(points, smooth=True, splinesteps=24, **kwargs)
+    return canvas.create_polygon(points, smooth=True, splinesteps=8, **kwargs)
 
 
 def _rounded_mask(size: Tuple[int, int], radius: int) -> "Image.Image":
@@ -408,7 +409,7 @@ class LauncherApp:
             self._ui_settings = self._read_ui_settings()
             self._ui_settings["panel_left_ratio"] = round(self._panel_left_ratio, 4)
             self._ui_settings["panel_right_ratio"] = round(self._panel_right_ratio, 4)
-            util.write_json(util.app_path("ui.json"), self._ui_settings)
+            util.write_json(util.app_path("ui.json"), self._ui_settings, private=False)
         except Exception as exc:
             self.append_log("保存面板宽度失败：%s" % exc, "warn")
 
@@ -423,7 +424,7 @@ class LauncherApp:
         try:
             self._ui_settings = self._read_ui_settings()
             self._ui_settings["close_behavior"] = behavior
-            util.write_json(util.app_path("ui.json"), self._ui_settings)
+            util.write_json(util.app_path("ui.json"), self._ui_settings, private=False)
         except Exception as exc:
             self.append_log("保存关闭方式失败：%s" % exc, "warn")
         if redraw and not self.closing and self._layout is not None:
@@ -725,7 +726,7 @@ class LauncherApp:
         try:
             self._ui_settings = self._read_ui_settings()
             self._ui_settings["wallpaper"] = os.path.join("wallpapers", "custom.jpg")
-            util.write_json(util.app_path("ui.json"), self._ui_settings)
+            util.write_json(util.app_path("ui.json"), self._ui_settings, private=False)
         except Exception as exc:
             messagebox.showerror("保存设置失败", "壁纸已载入，但保存设置时出错：%s" % exc)
         self._wallpaper_pil = img
@@ -741,7 +742,7 @@ class LauncherApp:
         try:
             self._ui_settings = self._read_ui_settings()
             self._ui_settings.pop("wallpaper", None)
-            util.write_json(util.app_path("ui.json"), self._ui_settings)
+            util.write_json(util.app_path("ui.json"), self._ui_settings, private=False)
         except Exception as exc:
             messagebox.showerror("保存设置失败", "无法更新壁纸设置：%s" % exc)
             return
@@ -1036,7 +1037,8 @@ class LauncherApp:
         w, h = int(event.width), int(event.height)
         if w < 200 or h < 200:
             return
-        if (w, h) == self._canvas_size:
+        # Ignore sub-pixel / DWM rounding differences while moving a window.
+        if abs(w - self._canvas_size[0]) <= 2 and abs(h - self._canvas_size[1]) <= 2:
             return
         if self._resize_job is not None:
             try:
@@ -1086,7 +1088,7 @@ class LauncherApp:
         self._apply_widget_scale()
         self._render_background(fast=fast)
         self._redraw_ui(fast=fast)
-        self._position_widgets()
+        self._position_widgets(fast=fast)
 
     def _apply_widget_scale(self) -> None:
         if not hasattr(self, "entries"):
@@ -1220,6 +1222,10 @@ class LauncherApp:
         """Cheap wallpaper base for drag frames (no enhance/shade/frost)."""
         img = self._wallpaper_pil
         assert img is not None
+        if self._bg_base_cache is not None:
+            # Resizing the cached base is much cheaper than re-cropping the
+            # original wallpaper on every resize frame.
+            return self._bg_base_cache.resize((w, h), Image.BILINEAR)
         if img.size != (w, h):
             base = ImageOps.fit(img, (w, h), method=Image.BILINEAR,
                                 centering=(0.5, 0.44))
@@ -1332,7 +1338,8 @@ class LauncherApp:
             self._draw_form_panel()
             self._draw_log_frame()
             self._draw_splitters()
-        self._draw_toast()
+        if not fast:
+            self._draw_toast()
 
     def _draw_fast_panels(self) -> None:
         """Lightweight panel placeholders drawn on canvas during drag/resize."""
@@ -1347,8 +1354,11 @@ class LauncherApp:
                       (self._layout["form"], "#F7FCFA", "#FFFFFF"),
                       (self._layout["log"], "#0D2829", "#35605C"))
         for rect, fill, outline in panels:
-            _round_rect(self.canvas, *rect, 20, fill=fill, outline=outline,
-                        width=1, stipple="gray75", tags=("ui",))
+            x1, y1, x2, y2 = rect
+            # Plain rectangles are much cheaper to paint than smoothed polygons.
+            self.canvas.create_rectangle(x1, y1, x2, y2, fill=fill,
+                                         outline=outline, width=1,
+                                         stipple="gray75", tags=("ui",))
 
     def _draw_splitters(self) -> None:
         """Two draggable vertical dividers flanking the wallpaper strip."""
@@ -1376,21 +1386,58 @@ class LauncherApp:
     def _split_at(self, event_x: float, event_y: float) -> Optional[str]:
         if self._layout is None or self._view != "main":
             return None
-        if not (self._layout["split_top"] <= event_y / self._scale <= self._layout["split_bottom"]):
+        vy = event_y / self._scale
+        if not (self._layout["split_top"] - 6 <= vy <= self._layout["split_bottom"] + 6):
             return None
         vx = event_x / self._scale
-        if abs(vx - self._layout["split_left_x"]) <= 12:
+        if abs(vx - self._layout["split_left_x"]) <= 16:
             return "left"
-        if abs(vx - self._layout["split_right_x"]) <= 12:
+        if abs(vx - self._layout["split_right_x"]) <= 16:
             return "right"
         return None
+
+    def _redraw_splitters_only(self) -> None:
+        try:
+            self.canvas.delete("splitter")
+            if self._view == "main":
+                self._draw_splitters()
+        except tk.TclError:
+            pass
+
+    def _end_split_drag(self) -> None:
+        """Release mouse grab and clear drag/hover state (safe to call twice)."""
+        was_dragging = self._drag_split is not None
+        self._drag_split = None
+        self._hover_split = None
+        if was_dragging:
+            gc.enable()
+        try:
+            self.canvas.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            self.canvas.configure(cursor="")
+        except tk.TclError:
+            pass
 
     def _on_canvas_press(self, event: tk.Event) -> None:
         side = self._split_at(event.x, event.y)
         if side is None:
             return
         self._drag_split = side
-        self.canvas.configure(cursor="sb_h_double_arrow")
+        self._hover_split = side
+        # Avoid periodic GC pauses while re-creating canvas items each frame.
+        gc.disable()
+        try:
+            # Capture the pointer so release is never lost outside the canvas.
+            self.canvas.grab_set()
+        except tk.TclError:
+            pass
+        try:
+            self.canvas.configure(cursor="sb_h_double_arrow")
+        except tk.TclError:
+            pass
+        self._redraw_splitters_only()
 
     def _on_canvas_drag(self, event: tk.Event) -> None:
         if self._drag_split is None or self._layout is None:
@@ -1401,17 +1448,20 @@ class LauncherApp:
         self._panel_left_ratio, self._panel_right_ratio = adjust_panel_ratio(
             vw, self._drag_split, ratio,
             self._panel_left_ratio, self._panel_right_ratio)
-        # Coalesce rapid mouse events (~60fps) so dragging stays smooth.
+        # Coalesce rapid mouse events (~40fps) so dragging stays smooth.
         if self._split_job is None:
-            self._split_job = self.root.after(15, self._flush_split_drag)
+            self._split_job = self.root.after(20, self._flush_split_drag)
 
     def _flush_split_drag(self) -> None:
         self._split_job = None
         if self._drag_split is None or self.closing:
             return
-        self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1],
-                                fast=True)
-        self.canvas.configure(cursor="sb_h_double_arrow")
+        try:
+            self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1],
+                                    fast=True)
+            self.canvas.configure(cursor="sb_h_double_arrow")
+        except tk.TclError:
+            pass
 
     def _on_canvas_release(self, _event: tk.Event) -> None:
         if self._drag_split is None:
@@ -1422,22 +1472,29 @@ class LauncherApp:
             except Exception:
                 pass
             self._split_job = None
-        self._drag_split = None
-        self.canvas.configure(cursor="")
-        self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1],
-                                fast=False)
+        self._end_split_drag()
+        try:
+            self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1],
+                                    fast=False)
+        except tk.TclError:
+            pass
         self._save_panel_ratios()
 
     def _on_canvas_motion(self, event: tk.Event) -> None:
         if self._drag_split is not None:
+            # If the button was released without us seeing <ButtonRelease-1>
+            # (e.g. outside the window), settle now so the other divider works.
+            if not (getattr(event, "state", 0) & 0x0100):
+                self._on_canvas_release(event)
             return
         side = self._split_at(event.x, event.y)
         if side != self._hover_split:
             self._hover_split = side
-            self.canvas.configure(cursor="sb_h_double_arrow" if side else "")
-            self.canvas.delete("splitter")
-            if self._view == "main":
-                self._draw_splitters()
+            try:
+                self.canvas.configure(cursor="sb_h_double_arrow" if side else "")
+            except tk.TclError:
+                pass
+            self._redraw_splitters_only()
 
     def _draw_header(self) -> None:
         assert self._layout is not None
@@ -2061,13 +2118,22 @@ class LauncherApp:
         canvas.create_text(w / 2, y1 + th / 2, text=self._toast_msg,
                            fill="#EFFBF8", font=(FONT, 9, "bold"), tags=("ui",))
 
-    def _position_widgets(self) -> None:
+    def _position_widgets(self, fast: bool = False) -> None:
         if self._layout is None:
             return
-        if self._view != "main":
+        if self._view != "main" or fast:
+            # While dragging, hide the native Entry/Text child windows instead
+            # of resizing them every frame (they repaint much slower than
+            # canvas items on Windows).
             for win in self._entry_windows.values():
-                self.canvas.itemconfigure(win, state="hidden")
-            self.canvas.itemconfigure(self._log_window, state="hidden")
+                try:
+                    self.canvas.itemconfigure(win, state="hidden")
+                except tk.TclError:
+                    pass
+            try:
+                self.canvas.itemconfigure(self._log_window, state="hidden")
+            except tk.TclError:
+                pass
             return
         geo = self._layout["form_geo"]
         s = self._scale
@@ -2374,7 +2440,8 @@ class LauncherApp:
         if self.daemon is not None:
             self.daemon.stop_event.set()
         if self.worker is not None:
-            self.worker.join(timeout=5)
+            # The worker is a daemon thread; don't freeze the UI waiting for it.
+            self.worker.join(timeout=0.3)
         try:
             self.root.destroy()
         except tk.TclError:

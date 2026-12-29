@@ -6,7 +6,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.5.2**（见 [`CHANGELOG.md`](docs/CHANGELOG.md)）
+当前版本：**1.5.3**（见 [`CHANGELOG.md`](docs/CHANGELOG.md)）
 
 图形启动器采用壁纸 + 磨砂玻璃三栏界面，内置默认壁纸；标题栏「更换壁纸」可换成本机任意 JPG / PNG / WebP / BMP / GIF 图片，设置保存在 `%USERPROFILE%\.rsh\ui.json`，「恢复默认」一键切回内置壁纸（自定义壁纸存放在 `%USERPROFILE%\.rsh\wallpapers\`）。
 
@@ -113,7 +113,7 @@ rsh doctor --human
 pwsh -File scripts\run_tests.ps1
 ```
 
-离线单测覆盖策略、设备库、模式守卫、安全加固回归、审计脱敏、人工审批、后台任务与启动器行为，共 74 项；真机端到端测试见 [`tests/README.md`](tests/README.md)。CI 在 Windows/Linux × Python 3.12/3.14 上运行同一套测试。
+离线单测覆盖策略、设备库、模式守卫、安全加固回归、审计脱敏、人工审批、后台任务与启动器行为，共 75 项；真机端到端测试见 [`tests/README.md`](tests/README.md)。CI 在 Windows/Linux × Python 3.12/3.14 上运行同一套测试。
 
 ## 安全
 

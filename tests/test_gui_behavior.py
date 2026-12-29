@@ -163,6 +163,38 @@ class CloseBehaviorTests(unittest.TestCase):
         saved = util.read_json(util.app_path("ui.json"), {})
         self.assertGreater(saved["panel_left_ratio"], form.DEFAULT_LEFT_RATIO)
 
+    def test_left_drag_then_right_drag_and_lost_release_recovery(self):
+        class _Event:
+            state = 0
+
+        def ev(x, y, state=0):
+            e = _Event()
+            e.x = int(x)
+            e.y = int(y)
+            e.state = state
+            return e
+
+        # Drag the left divider, release, then drag the right one.
+        left_x = self.app._layout["split_left_x"] * self.app._scale
+        self.app._on_canvas_press(ev(left_x, 400))
+        self.app._on_canvas_drag(ev(left_x + 50, 400))
+        self.app._on_canvas_release(ev(left_x + 50, 400))
+        self.assertIsNone(self.app._drag_split)
+        right_x = self.app._layout["split_right_x"] * self.app._scale
+        self.app._on_canvas_press(ev(right_x, 400))
+        self.assertEqual(self.app._drag_split, "right")
+        before = self.app._layout["right_w"]
+        self.app._on_canvas_drag(ev(right_x - 60, 400))
+        self.app._on_canvas_release(ev(right_x - 60, 400))
+        self.assertGreater(self.app._layout["right_w"], before)
+
+        # Lost <ButtonRelease-1>: a plain motion without Button1 settles it.
+        left_x = self.app._layout["split_left_x"] * self.app._scale
+        self.app._on_canvas_press(ev(left_x, 400))
+        self.assertEqual(self.app._drag_split, "left")
+        self.app._on_canvas_motion(ev(left_x, 400, state=0))
+        self.assertIsNone(self.app._drag_split)
+
     def test_background_caches_avoid_repeated_composition(self):
         calls = {"full": 0, "fast": 0}
         orig_full = self.app._compose_background

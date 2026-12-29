@@ -95,10 +95,10 @@ def atomic_write(path: str, data: bytes, private: bool = True) -> None:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
         if private:
+            # Harden the temp file only: os.replace keeps its ACL/permissions,
+            # which avoids a second (slow) icacls subprocess on every write.
             harden_file(tmp)
         os.replace(tmp, path)
-        if private:
-            harden_file(path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -123,6 +123,7 @@ def harden_file(path: str) -> None:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except (OSError, subprocess.SubprocessError):
             pass

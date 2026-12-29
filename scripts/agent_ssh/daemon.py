@@ -805,7 +805,7 @@ class Daemon:
         sock.bind(("127.0.0.1", 0))
         self.port = sock.getsockname()[1]
         sock.listen(16)
-        sock.settimeout(0.5)
+        sock.settimeout(0.15)
 
         util.write_json(
             util.state_path(),
