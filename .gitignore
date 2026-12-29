@@ -12,7 +12,8 @@ packaging/dist-inno/
 /rsh-setup-*.exe
 *.exe
 *.zip
-# 发布版*.exe也不需要做版本控制，按版本归档到 Releases\，所以不需要放在仓库里
+# 旧版本安装包归档在 Releases\ 不入库；仅跟踪当前最新发布版的安装包
+!Releases/1.5.4/rsh-setup-1.5.4.exe
 
 # --- 测试 / 静态检查缓存 ---
 .pytest_cache/
