@@ -6,7 +6,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.5.3**（见 [`CHANGELOG.md`](docs/CHANGELOG.md)）
+当前版本：**1.5.4**（见 [`CHANGELOG.md`](docs/CHANGELOG.md)）
 
 图形启动器采用壁纸 + 磨砂玻璃三栏界面，内置默认壁纸；标题栏「更换壁纸」可换成本机任意 JPG / PNG / WebP / BMP / GIF 图片，设置保存在 `%USERPROFILE%\.rsh\ui.json`，「恢复默认」一键切回内置壁纸（自定义壁纸存放在 `%USERPROFILE%\.rsh\wallpapers\`）。
 

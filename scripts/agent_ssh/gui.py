@@ -1361,26 +1361,18 @@ class LauncherApp:
                                          stipple="gray75", tags=("ui",))
 
     def _draw_splitters(self) -> None:
-        """Two draggable vertical dividers flanking the wallpaper strip."""
+        """Drag targets between panels: invisible at rest, faint line on hover."""
         assert self._layout is not None
         canvas = self.canvas
-        y1 = self._layout["split_top"] + 8
-        y2 = self._layout["split_bottom"] - 8
-        cy = (y1 + y2) / 2.0
+        y1 = self._layout["split_top"] + 12
+        y2 = self._layout["split_bottom"] - 12
         for side, cx in (("left", self._layout["split_left_x"]),
                          ("right", self._layout["split_right_x"])):
             active = (self._hover_split == side or self._drag_split == side)
-            color = "#FFFFFF" if active else "#8FD8C8"
-            canvas.create_line(cx, y1 + 16, cx, y2 - 16, fill=color,
-                               width=4 if active else 3, stipple="gray50",
-                               tags=("splitter",))
-            _round_rect(canvas, cx - 5, cy - 24, cx + 5, cy + 24, 5,
-                        fill="#F4FBF8" if active else "#DFF3EC",
-                        outline="#78BBAE", width=1, tags=("splitter",))
-            canvas.create_line(cx - 1.5, cy - 10, cx - 1.5, cy + 10,
-                               fill="#4C9A8D", width=1, tags=("splitter",))
-            canvas.create_line(cx + 1.5, cy - 10, cx + 1.5, cy + 10,
-                               fill="#4C9A8D", width=1, tags=("splitter",))
+            if not active:
+                continue
+            canvas.create_line(cx, y1, cx, y2, fill="#FFFFFF", width=2,
+                               stipple="gray50", tags=("splitter",))
         canvas.tag_raise("splitter")
 
     def _split_at(self, event_x: float, event_y: float) -> Optional[str]:

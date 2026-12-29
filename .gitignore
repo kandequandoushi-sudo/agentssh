@@ -12,10 +12,7 @@ packaging/dist-inno/
 /rsh-setup-*.exe
 *.exe
 *.zip
-!Releases/1.5.0/rsh-setup-1.5.0.exe
-!Releases/1.5.1/rsh-setup-1.5.1.exe
-!Releases/1.5.2/rsh-setup-1.5.2.exe
-!Releases/1.5.3/rsh-setup-1.5.3.exe
+# 发布版*.exe也不需要做版本控制，按版本归档到 Releases\，所以不需要放在仓库里
 
 # --- 测试 / 静态检查缓存 ---
 .pytest_cache/
