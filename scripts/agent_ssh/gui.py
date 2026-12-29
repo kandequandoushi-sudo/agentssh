@@ -314,6 +314,15 @@ class LauncherApp:
         self._canvas_size: Tuple[int, int] = (0, 0)
         self._ui_size: Tuple[int, int] = (0, 0)
         self._resize_job: Optional[str] = None
+        self._split_job: Optional[str] = None
+        self._quality_job: Optional[str] = None
+        self._applied_widget_scale = 0.0
+        # Background caches: wallpaper base (PIL + Tk photo) and last full frame.
+        self._bg_base_key: Optional[tuple] = None
+        self._bg_base_cache: Optional["Image.Image"] = None
+        self._bg_base_photo: Optional["ImageTk.PhotoImage"] = None
+        self._bg_base_photo_key: Optional[tuple] = None
+        self._bg_final: Optional[tuple] = None
         self._pending_size: Optional[Tuple[int, int]] = None
         self._bg_photo: Optional["ImageTk.PhotoImage"] = None
         self._toast_msg: Optional[str] = None
@@ -748,6 +757,11 @@ class LauncherApp:
         self._show_toast("已恢复默认壁纸")
 
     def _refresh_after_wallpaper_change(self) -> None:
+        self._bg_base_key = None
+        self._bg_base_cache = None
+        self._bg_base_photo = None
+        self._bg_base_photo_key = None
+        self._bg_final = None
         if self._layout is not None:
             self._render_background()
             self._redraw_ui()
@@ -836,17 +850,24 @@ class LauncherApp:
             self.canvas.focus_set()
         except Exception:
             pass
-        self._render_background()
-        self._redraw_ui()
-        self._position_widgets()
+        self._switch_view_fast()
 
     def close_settings(self) -> None:
         if self._view != "settings":
             return
         self._view = "main"
-        self._render_background()
-        self._redraw_ui()
-        self._position_widgets()
+        self._switch_view_fast()
+
+    def _switch_view_fast(self) -> None:
+        """Show the new page immediately, then settle the frosted glass."""
+        if self._canvas_size[0] >= 200 and self._canvas_size[1] >= 200:
+            self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1],
+                                    fast=True)
+            self._schedule_quality_background(90)
+        else:
+            self._render_background()
+            self._redraw_ui()
+            self._position_widgets()
 
     def copy_agent_prompt(self) -> None:
         try:
@@ -1030,9 +1051,27 @@ class LauncherApp:
         if self._pending_size is not None:
             w, h = self._pending_size
             self._pending_size = None
-            self._apply_canvas_size(w, h)
+            # Draw a cheap backdrop while the user is still dragging the window;
+            # the full frosted glass is composed once the size settles.
+            self._apply_canvas_size(w, h, fast=True)
+            self._schedule_quality_background()
 
-    def _apply_canvas_size(self, w: int, h: int) -> None:
+    def _schedule_quality_background(self, delay: int = 220) -> None:
+        if self._quality_job is not None:
+            try:
+                self.root.after_cancel(self._quality_job)
+            except Exception:
+                pass
+
+        def finish() -> None:
+            self._quality_job = None
+            if not self.closing and self._layout is not None:
+                self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1],
+                                        fast=False)
+
+        self._quality_job = self.root.after(delay, finish)
+
+    def _apply_canvas_size(self, w: int, h: int, fast: bool = False) -> None:
         if w < 200 or h < 200:
             return
         raw_scale = min(w / 1220.0, h / 850.0)
@@ -1045,44 +1084,30 @@ class LauncherApp:
         self._ui_size = (vw, vh)
         self._layout = self._compute_layout(vw, vh)
         self._apply_widget_scale()
-        self._render_background()
-        self._redraw_ui()
+        self._render_background(fast=fast)
+        self._redraw_ui(fast=fast)
         self._position_widgets()
 
     def _apply_widget_scale(self) -> None:
         if not hasattr(self, "entries"):
             return
         s = self._scale
+        if abs(s - self._applied_widget_scale) < 1e-6:
+            return
+        self._applied_widget_scale = s
         entry_px = max(9, int(round(10.0 * 96.0 / 72.0 * s)))
         for ent in self.entries.values():
             ent.configure(font=(FONT, -entry_px))
         log_px = max(9, int(round(9.0 * 96.0 / 72.0 * s)))
         self.log.configure(font=(MONO, -log_px))
 
-    def _render_background(self) -> None:
-        if self._layout is None:
-            return
-        w, h = self._canvas_size
-        self.canvas.delete("bg")
-        photo = None
-        if _PIL_OK and self._wallpaper_pil is not None:
-            try:
-                composed = self._compose_background(w, h)
-                photo = ImageTk.PhotoImage(composed, master=self.root)
-            except Exception:
-                photo = None
-        if photo is None:
-            self._bg_photo = None
-            self._draw_fallback_background()
-            return
-        self._bg_photo = photo
-        self.canvas.create_image(0, 0, anchor="nw", image=photo, tags=("bg",))
-        self.canvas.tag_lower("bg")
-
-    def _compose_background(self, w: int, h: int) -> "Image.Image":
-        assert self._layout is not None
+    def _background_base_rgb(self, w: int, h: int) -> "Image.Image":
+        """Scaled + shaded wallpaper as RGB, cached by size (fast to copy)."""
         img = self._wallpaper_pil
         assert img is not None
+        key = (w, h, id(img))
+        if self._bg_base_cache is not None and self._bg_base_key == key:
+            return self._bg_base_cache
         if img.size != (w, h):
             base = ImageOps.fit(img, (w, h), method=Image.LANCZOS,
                                 centering=(0.5, 0.44))
@@ -1093,7 +1118,6 @@ class LauncherApp:
         base = ImageEnhance.Brightness(base).enhance(0.97)
         base = ImageEnhance.Color(base).enhance(1.04)
         base = base.convert("RGBA")
-
         # Soft vertical shade: keeps the white header legible, deepens the foot.
         alpha = Image.new("L", (1, h))
         px = alpha.load()
@@ -1107,8 +1131,106 @@ class LauncherApp:
         alpha = alpha.resize((w, h))
         shade = Image.new("RGBA", (w, h), (5, 29, 28, 255))
         shade.putalpha(alpha)
-        base = Image.alpha_composite(base, shade)
+        base = Image.alpha_composite(base, shade).convert("RGB")
+        self._bg_base_key = key
+        self._bg_base_cache = base
+        return base
 
+    def _bg_panels(self):
+        if self._view == "settings":
+            s_left, s_help, _ = self._settings_rects()
+            return ((s_left, "light"), (s_help, "light"))
+        return ((self._layout["left"], "light"),
+                (self._layout["form"], "light"),
+                (self._layout["log"], "dark"))
+
+    def _bg_key(self) -> tuple:
+        panels = tuple(tuple(int(round(v)) for v in rect)
+                       for rect, _style in self._bg_panels())
+        return (tuple(self._canvas_size), self._view, panels,
+                round(self._scale, 4),
+                self._wallpaper_path if self._wallpaper_pil is not None else "")
+
+    def _render_background(self, fast: bool = False) -> None:
+        if self._layout is None:
+            return
+        w, h = self._canvas_size
+        if fast:
+            # Drag/resize frame: only the cached wallpaper base is shown; the
+            # panels are lightweight canvas placeholders (see _draw_fast_panels).
+            photo = None
+            if _PIL_OK and self._wallpaper_pil is not None:
+                key = (w, h, id(self._wallpaper_pil))
+                if self._bg_base_photo_key == key and self._bg_base_photo is not None:
+                    photo = self._bg_base_photo
+                else:
+                    try:
+                        photo = ImageTk.PhotoImage(
+                            self._background_photo_fast(w, h), master=self.root)
+                        self._bg_base_photo = photo
+                        self._bg_base_photo_key = key
+                    except Exception:
+                        photo = None
+            if photo is None:
+                self._bg_photo = None
+                self.canvas.delete("bg")
+                self._draw_fallback_background()
+                return
+            if self._bg_photo is photo and self.canvas.find_withtag("bg"):
+                return
+            self._bg_photo = photo
+            self.canvas.delete("bg")
+            self.canvas.create_image(0, 0, anchor="nw", image=photo,
+                                     tags=("bg",))
+            self.canvas.tag_lower("bg")
+            return
+
+        key = self._bg_key()
+        if self._bg_final is not None and self._bg_final[0] == key:
+            photo = self._bg_final[1]
+            if self._bg_photo is photo and self.canvas.find_withtag("bg"):
+                return
+            self._bg_photo = photo
+        else:
+            composed = None
+            if _PIL_OK and self._wallpaper_pil is not None:
+                try:
+                    composed = self._compose_background(w, h)
+                except Exception:
+                    composed = None
+            photo = None
+            if composed is not None:
+                try:
+                    photo = ImageTk.PhotoImage(composed, master=self.root)
+                except Exception:
+                    photo = None
+            if photo is None:
+                self._bg_photo = None
+                self.canvas.delete("bg")
+                self._draw_fallback_background()
+                return
+            self._bg_final = (key, photo)
+            self._bg_photo = photo
+        self.canvas.delete("bg")
+        self.canvas.create_image(0, 0, anchor="nw", image=self._bg_photo,
+                                 tags=("bg",))
+        self.canvas.tag_lower("bg")
+
+    def _background_photo_fast(self, w: int, h: int) -> "Image.Image":
+        """Cheap wallpaper base for drag frames (no enhance/shade/frost)."""
+        img = self._wallpaper_pil
+        assert img is not None
+        if img.size != (w, h):
+            base = ImageOps.fit(img, (w, h), method=Image.BILINEAR,
+                                centering=(0.5, 0.44))
+        else:
+            base = img.copy()
+        if base.mode != "RGB":
+            base = base.convert("RGB")
+        return base
+
+    def _compose_background(self, w: int, h: int) -> "Image.Image":
+        base = self._background_base_rgb(w, h).convert("RGBA")
         border_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         bd = ImageDraw.Draw(border_layer)
         s = self._scale
@@ -1119,14 +1241,7 @@ class LauncherApp:
         shadow_dy = max(2, int(round(5 * s)))
         shadow_blur = max(4, int(round(10 * s)))
         glass_blur = max(4, int(round(11 * s)))
-        if self._view == "settings":
-            s_left, s_help, _ = self._settings_rects()
-            panels = ((s_left, "light"), (s_help, "light"))
-        else:
-            panels = ((self._layout["left"], "light"),
-                      (self._layout["form"], "light"),
-                      (self._layout["log"], "dark"))
-        for panel_rect, style in panels:
+        for panel_rect, style in self._bg_panels():
             rx1, ry1, rx2, ry2 = panel_rect
             x1, y1 = max(0, int(round(rx1 * s))), max(0, int(round(ry1 * s)))
             x2, y2 = min(w, int(round(rx2 * s))), min(h, int(round(ry2 * s)))
@@ -1134,12 +1249,17 @@ class LauncherApp:
             if pw < 20 or ph < 20:
                 continue
 
-            # Drop shadow drawn locally (fast) instead of blurring full canvas.
-            shadow = Image.new("RGBA", (pw + pad * 2, ph + pad * 2), (0, 0, 0, 0))
-            ImageDraw.Draw(shadow).rounded_rectangle(
-                (pad, pad + shadow_dy, pad + pw, pad + ph + shadow_dy + 2),
-                radius=radius, fill=(3, 24, 23, 95))
-            shadow = shadow.filter(ImageFilter.GaussianBlur(shadow_blur))
+            # Drop shadow drawn locally at 1/4 resolution (fast, visually same).
+            sw, sh = max(8, (pw + pad * 2) // 4), max(8, (ph + pad * 2) // 4)
+            q = sw / float(pw + pad * 2)
+            small = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+            ImageDraw.Draw(small).rounded_rectangle(
+                (pad * q, (pad + shadow_dy) * q,
+                 (pad + pw) * q, (pad + ph + shadow_dy + 2) * q),
+                radius=max(2, radius * q), fill=(3, 24, 23, 95))
+            shadow = small.filter(
+                ImageFilter.GaussianBlur(max(1.0, shadow_blur * q))).resize(
+                (pw + pad * 2, ph + pad * 2), Image.BILINEAR)
             sx, sy = x1 - pad, y1 - pad
             cx1, cy1 = max(0, sx), max(0, sy)
             cx2, cy2 = min(w, sx + shadow.width), min(h, sy + shadow.height)
@@ -1147,8 +1267,12 @@ class LauncherApp:
                 crop = shadow.crop((cx1 - sx, cy1 - sy, cx2 - sx, cy2 - sy))
                 base.alpha_composite(crop, (cx1, cy1))
 
-            region = base.crop((x1, y1, x2, y2)).filter(
-                ImageFilter.GaussianBlur(glass_blur))
+            # Frosted glass: blur a 1/4 downscaled copy, then upscale.
+            region = base.crop((x1, y1, x2, y2))
+            dw, dh = max(8, pw // 4), max(8, ph // 4)
+            small_region = region.resize((dw, dh), Image.BILINEAR).filter(
+                ImageFilter.GaussianBlur(max(1.0, glass_blur / 4.0)))
+            region = small_region.resize((pw, ph), Image.BILINEAR)
             if style == "light":
                 region = ImageEnhance.Brightness(region).enhance(1.12)
                 tint = Image.new("RGBA", (pw, ph), (249, 254, 251, 190))
@@ -1191,13 +1315,15 @@ class LauncherApp:
         self.canvas.tag_lower("bg")
 
     # -- ui drawing ---------------------------------------------------------
-    def _redraw_ui(self) -> None:
+    def _redraw_ui(self, fast: bool = False) -> None:
         if self._layout is None:
             return
         self.canvas.configure(cursor="")
         self.canvas.delete("ui")
         self.canvas.delete("splitter")
         self._seq = 0
+        if fast:
+            self._draw_fast_panels()
         if self._view == "settings":
             self._draw_settings()
         else:
@@ -1207,6 +1333,22 @@ class LauncherApp:
             self._draw_log_frame()
             self._draw_splitters()
         self._draw_toast()
+
+    def _draw_fast_panels(self) -> None:
+        """Lightweight panel placeholders drawn on canvas during drag/resize."""
+        if self._layout is None:
+            return
+        if self._view == "settings":
+            s_left, s_help, _ = self._settings_rects()
+            panels = ((s_left, "#F7FCFA", "#FFFFFF"),
+                      (s_help, "#F7FCFA", "#FFFFFF"))
+        else:
+            panels = ((self._layout["left"], "#F7FCFA", "#FFFFFF"),
+                      (self._layout["form"], "#F7FCFA", "#FFFFFF"),
+                      (self._layout["log"], "#0D2829", "#35605C"))
+        for rect, fill, outline in panels:
+            _round_rect(self.canvas, *rect, 20, fill=fill, outline=outline,
+                        width=1, stipple="gray75", tags=("ui",))
 
     def _draw_splitters(self) -> None:
         """Two draggable vertical dividers flanking the wallpaper strip."""
@@ -1259,15 +1401,31 @@ class LauncherApp:
         self._panel_left_ratio, self._panel_right_ratio = adjust_panel_ratio(
             vw, self._drag_split, ratio,
             self._panel_left_ratio, self._panel_right_ratio)
-        self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1])
-        if self._drag_split is not None:
-            self.canvas.configure(cursor="sb_h_double_arrow")
+        # Coalesce rapid mouse events (~60fps) so dragging stays smooth.
+        if self._split_job is None:
+            self._split_job = self.root.after(15, self._flush_split_drag)
+
+    def _flush_split_drag(self) -> None:
+        self._split_job = None
+        if self._drag_split is None or self.closing:
+            return
+        self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1],
+                                fast=True)
+        self.canvas.configure(cursor="sb_h_double_arrow")
 
     def _on_canvas_release(self, _event: tk.Event) -> None:
         if self._drag_split is None:
             return
+        if self._split_job is not None:
+            try:
+                self.root.after_cancel(self._split_job)
+            except Exception:
+                pass
+            self._split_job = None
         self._drag_split = None
         self.canvas.configure(cursor="")
+        self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1],
+                                fast=False)
         self._save_panel_ratios()
 
     def _on_canvas_motion(self, event: tk.Event) -> None:
@@ -2055,6 +2213,10 @@ class LauncherApp:
     def append_log(self, text: str, tag: Optional[str] = None) -> None:
         self.log.configure(state="normal")
         self.log.insert("end", text.rstrip() + "\n", tag or self._tag_for(text))
+        # Keep the Text widget bounded so long sessions stay responsive.
+        line_count = int(self.log.index("end-1c").split(".")[0])
+        if line_count > 600:
+            self.log.delete("1.0", "%d.0" % (line_count - 500))
         self.log.see("end")
         self.log.configure(state="disabled")
 
@@ -2062,6 +2224,7 @@ class LauncherApp:
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
+        self.audit_records.clear()
 
     def audit(self, line: str) -> None:
         self.queue.put(("log", line))

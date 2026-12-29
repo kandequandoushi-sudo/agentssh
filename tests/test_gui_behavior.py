@@ -163,6 +163,33 @@ class CloseBehaviorTests(unittest.TestCase):
         saved = util.read_json(util.app_path("ui.json"), {})
         self.assertGreater(saved["panel_left_ratio"], form.DEFAULT_LEFT_RATIO)
 
+    def test_background_caches_avoid_repeated_composition(self):
+        calls = {"full": 0, "fast": 0}
+        orig_full = self.app._compose_background
+        orig_fast = self.app._background_photo_fast
+
+        def full(w, h):
+            calls["full"] += 1
+            return orig_full(w, h)
+
+        def fast(w, h):
+            calls["fast"] += 1
+            return orig_fast(w, h)
+
+        self.app._compose_background = full
+        self.app._background_photo_fast = fast
+        self.app._bg_final = None
+        self.app._bg_base_photo = None
+        self.app._bg_base_photo_key = None
+        self.app._apply_canvas_size(1220, 850, fast=False)
+        self.app._apply_canvas_size(1220, 850, fast=False)
+        self.assertEqual(calls["full"], 1)
+        # Drag frames reuse the cached wallpaper base instead of recomposing.
+        self.app._apply_canvas_size(1220, 850, fast=True)
+        self.app._apply_canvas_size(1220, 850, fast=True)
+        self.assertEqual(calls["fast"], 1)
+        self.assertEqual(calls["full"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
