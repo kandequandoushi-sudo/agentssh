@@ -13,6 +13,7 @@ packaging/dist-inno/
 *.exe
 *.zip
 !Releases/1.5.0/rsh-setup-1.5.0.exe
+!Releases/1.5.1/rsh-setup-1.5.1.exe
 
 # --- 测试 / 静态检查缓存 ---
 .pytest_cache/

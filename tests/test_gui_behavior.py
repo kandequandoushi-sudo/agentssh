@@ -44,6 +44,25 @@ class ComputeLayoutTests(unittest.TestCase):
             self.assertEqual(layout["form"][2], w - layout["margin"])
 
 
+    def test_draggable_ratios_and_splitter_positions(self):
+        base = form.compute_layout(1220, 850)
+        wider_left = form.compute_layout(1220, 850, left_ratio=0.40)
+        wider_right = form.compute_layout(1220, 850, right_ratio=0.50)
+        self.assertGreater(wider_left["left_w"], base["left_w"])
+        self.assertGreater(wider_right["right_w"], base["right_w"])
+        self.assertAlmostEqual(
+            wider_left["split_left_x"], wider_left["left"][2] + 7)
+        self.assertAlmostEqual(
+            wider_right["split_right_x"], wider_right["form"][0] - 7)
+        # Ratios are clamped so the center strip never collapses.
+        lr, rr = form.adjust_panel_ratio(1220, "left", 0.95, 0.255, 0.365)
+        layout = form.compute_layout(1220, 850, lr, rr)
+        self.assertGreaterEqual(layout["form"][0] - layout["left"][2], 100)
+        lr, rr = form.adjust_panel_ratio(1220, "right", 0.95, 0.255, 0.365)
+        layout = form.compute_layout(1220, 850, lr, rr)
+        self.assertGreaterEqual(layout["form"][0] - layout["left"][2], 100)
+
+
 class _FakeTray:
     def __init__(self, icon_path, tooltip=""):
         self.events = queue.Queue()
@@ -124,6 +143,25 @@ class CloseBehaviorTests(unittest.TestCase):
         self.assertTrue(self.app.closing)
         self.app._set_close_behavior(gui.CLOSE_ASK)
         self.assertEqual(self.app._read_close_behavior(), "ask")
+
+    def test_splitter_drag_persists_panel_ratios(self):
+        from agent_ssh import util
+
+        class _Event:
+            pass
+
+        before = self.app._layout["left_w"]
+        ev = _Event()
+        ev.x = int(self.app._layout["split_left_x"] * self.app._scale)
+        ev.y = 400
+        self.app._on_canvas_press(ev)
+        ev.x = int((self.app._layout["split_left_x"] + 60) * self.app._scale)
+        self.app._on_canvas_drag(ev)
+        self.app._on_canvas_release(ev)
+
+        self.assertGreater(self.app._layout["left_w"], before)
+        saved = util.read_json(util.app_path("ui.json"), {})
+        self.assertGreater(saved["panel_left_ratio"], form.DEFAULT_LEFT_RATIO)
 
 
 if __name__ == "__main__":

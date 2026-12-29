@@ -6,7 +6,7 @@
 
 `rsh` 是一个 Windows 端的 SSH 桥。用户在图形启动器里亲手输入设备与密码、选定权限模式后，智能体才能通过本地守护进程执行命令、上传下载文件。密码默认只存在启动器内存里；每条命令都会实时打印在启动器窗口并写入审计日志。
 
-当前版本：**1.5.0**（见 [`CHANGELOG.md`](docs/CHANGELOG.md)）
+当前版本：**1.5.1**（见 [`CHANGELOG.md`](docs/CHANGELOG.md)）
 
 图形启动器采用壁纸 + 磨砂玻璃三栏界面，内置默认壁纸；标题栏「更换壁纸」可换成本机任意 JPG / PNG / WebP / BMP / GIF 图片，设置保存在 `%USERPROFILE%\.rsh\ui.json`，「恢复默认」一键切回内置壁纸（自定义壁纸存放在 `%USERPROFILE%\.rsh\wallpapers\`）。
 
@@ -73,7 +73,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\install.ps1
 2. 选择已保存设备，或输入 IP / 用户名 / 密码，选权限模式，点「连接」；
 3. 保持启动器运行（可挂到系统托盘后台），让智能体读 [`AGENT_USAGE.md`](docs/AGENT_USAGE.md) 后直接用 `rsh exec`。
 
-启动器窗口支持横向自由拉伸，左侧设备/日志栏与右侧连接设置栏会随窗口宽度同步变宽。首次点击右上角 × 时会询问「挂到托盘后台运行」（SSH 会话与守护进程继续，双击托盘图标恢复）还是「直接退出」，选择会记住并可在「⚙ 设置 → 关闭窗口时」随时修改。
+启动器窗口支持横向自由拉伸，左侧设备/日志栏与右侧连接设置栏会随窗口宽度同步变宽；两栏与中间壁纸区之间各有一条可左右拖动的分隔条，可单独调整左栏、右栏宽度，设置保存在 `%USERPROFILE%\.rsh\ui.json`。首次点击右上角 × 时会询问「挂到托盘后台运行」（SSH 会话与守护进程继续，双击托盘图标恢复）还是「直接退出」，选择会记住并可在「⚙ 设置 → 关闭窗口时」随时修改。
 
 ```powershell
 rsh list
@@ -113,7 +113,7 @@ rsh doctor --human
 pwsh -File scripts\run_tests.ps1
 ```
 
-离线单测覆盖策略、设备库、模式守卫、安全加固回归、审计脱敏、人工审批、后台任务与启动器行为，共 71 项；真机端到端测试见 [`tests/README.md`](tests/README.md)。CI 在 Windows/Linux × Python 3.12/3.14 上运行同一套测试。
+离线单测覆盖策略、设备库、模式守卫、安全加固回归、审计脱敏、人工审批、后台任务与启动器行为，共 73 项；真机端到端测试见 [`tests/README.md`](tests/README.md)。CI 在 Windows/Linux × Python 3.12/3.14 上运行同一套测试。
 
 ## 安全
 

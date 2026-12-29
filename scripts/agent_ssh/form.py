@@ -5,33 +5,44 @@ Kept free of tkinter so tests (and CI without Tk) can import it.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 
-def compute_layout(w: int, h: int) -> Dict[str, Any]:
+DEFAULT_LEFT_RATIO = 0.255
+DEFAULT_RIGHT_RATIO = 0.365
+MIN_LEFT_W = 260
+MIN_RIGHT_W = 380
+MIN_CENTER_W = 100
+
+
+def compute_layout(w: int, h: int,
+                   left_ratio: float = DEFAULT_LEFT_RATIO,
+                   right_ratio: float = DEFAULT_RIGHT_RATIO) -> Dict[str, Any]:
     """Compute main-window panel geometry (pure, tkinter-free).
 
-    Both side panels grow proportionally with the window width instead of
-    stopping at fixed caps, while a wallpaper strip is always kept in the
-    middle.  Returns virtual-canvas coordinates; the caller adds ``form_geo``.
+    Both side panels grow proportionally with the window width and can also be
+    resized independently by dragging their dividers (stored as ratios).
+    A wallpaper strip is always kept between them.  Returns virtual-canvas
+    coordinates; the caller adds ``form_geo``.
     """
     margin = 22 if w >= 1120 else 16
     header_h, gap = 66, 14
     top, bottom = header_h, h - margin
     content_h = max(100, bottom - top)
     inner = w - 2 * margin - gap
-    min_center = 100
-    left_w = max(278, int(w * 0.255))
-    right_w = max(430, int(w * 0.365))
-    if left_w + right_w > inner - min_center:
-        excess = left_w + right_w - (inner - min_center)
-        right_w = max(320, right_w - excess)
-        left_w = max(240, inner - min_center - right_w)
+    left_w = max(MIN_LEFT_W, int(w * left_ratio))
+    right_w = max(MIN_RIGHT_W, int(w * right_ratio))
+    limit = inner - MIN_CENTER_W
+    if left_w + right_w > limit:
+        excess = left_w + right_w - limit
+        right_w = max(MIN_RIGHT_W, right_w - excess)
+        left_w = max(MIN_LEFT_W, limit - right_w)
     device_x1, device_x2 = margin, margin + left_w
+    form_x1 = w - margin - right_w
     devices_h = max(350, min(450, int(content_h * 0.54)))
     left = (device_x1, top, device_x2, top + devices_h)
     log = (device_x1, top + devices_h + gap, device_x2, bottom)
-    form = (w - margin - right_w, top, w - margin, bottom)
+    form = (form_x1, top, w - margin, bottom)
     lx1, ly1, lx2, ly2 = left
     foot_btn_y = ly2 - 78
     device_list = (lx1 + 14, ly1 + 58, lx2 - 14, foot_btn_y - 12)
@@ -44,7 +55,27 @@ def compute_layout(w: int, h: int) -> Dict[str, Any]:
         "device_list": device_list,
         "device_buttons_y": foot_btn_y,
         "device_hint_y": ly2 - 24,
+        "left_w": left_w,
+        "right_w": right_w,
+        "split_left_x": device_x2 + gap / 2.0,
+        "split_right_x": form_x1 - gap / 2.0,
+        "split_top": top,
+        "split_bottom": bottom,
     }
+
+
+def adjust_panel_ratio(w: int, side: str, ratio: float,
+                       left_ratio: float, right_ratio: float) -> Tuple[float, float]:
+    """Clamp a dragged divider's ratio so no panel collapses."""
+    layout = compute_layout(w, 850, left_ratio, right_ratio)
+    left_w, right_w = layout["left_w"], layout["right_w"]
+    margin = layout["margin"]
+    limit = w - 2 * margin - 14 - MIN_CENTER_W
+    if side == "left":
+        left_w = max(MIN_LEFT_W, min(int(w * ratio), limit - right_w))
+    else:
+        right_w = max(MIN_RIGHT_W, min(int(w * ratio), limit - left_w))
+    return left_w / float(w), right_w / float(w)
 
 
 def parse_form(values: Dict[str, Any]) -> Dict[str, Any]:

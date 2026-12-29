@@ -42,7 +42,10 @@ try:  # tray is Windows-only (ctypes.wintypes); keep GUI importable elsewhere
 except Exception:  # pragma: no cover
     tray = None
 from .daemon import Daemon
-from .form import compute_layout, parse_form
+from .form import (
+    DEFAULT_LEFT_RATIO, DEFAULT_RIGHT_RATIO,
+    adjust_panel_ratio, compute_layout, parse_form,
+)
 from .ssh_session import SessionError  # noqa: F401  (kept for callers)
 
 # -- palette -----------------------------------------------------------------
@@ -323,6 +326,9 @@ class LauncherApp:
         self._fonts: Dict[tuple, "tkfont.Font"] = {}
 
         self._ui_settings = self._read_ui_settings()
+        self._panel_left_ratio, self._panel_right_ratio = self._read_panel_ratios()
+        self._drag_split: Optional[str] = None
+        self._hover_split: Optional[str] = None
         self._close_behavior = self._read_close_behavior()
         self._tray: Optional[Any] = None
         self._approval_done: Optional[threading.Event] = None
@@ -374,6 +380,28 @@ class LauncherApp:
     def _read_ui_settings(self) -> Dict[str, Any]:
         data = util.read_json(util.app_path("ui.json"), {})
         return dict(data) if isinstance(data, dict) else {}
+
+    def _read_panel_ratios(self) -> Tuple[float, float]:
+        def valid(value) -> Optional[float]:
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                return None
+            return num if 0.15 <= num <= 0.55 else None
+
+        left = valid(self._ui_settings.get("panel_left_ratio"))
+        right = valid(self._ui_settings.get("panel_right_ratio"))
+        return (left if left is not None else DEFAULT_LEFT_RATIO,
+                right if right is not None else DEFAULT_RIGHT_RATIO)
+
+    def _save_panel_ratios(self) -> None:
+        try:
+            self._ui_settings = self._read_ui_settings()
+            self._ui_settings["panel_left_ratio"] = round(self._panel_left_ratio, 4)
+            self._ui_settings["panel_right_ratio"] = round(self._panel_right_ratio, 4)
+            util.write_json(util.app_path("ui.json"), self._ui_settings)
+        except Exception as exc:
+            self.append_log("保存面板宽度失败：%s" % exc, "warn")
 
     def _read_close_behavior(self) -> str:
         value = self._ui_settings.get("close_behavior")
@@ -790,6 +818,10 @@ class LauncherApp:
         self.root.bind("<Escape>", lambda _e: self._on_escape())
         self.canvas.bind("<Configure>", self._on_configure)
         self.canvas.bind("<MouseWheel>", self._on_mousewheel)
+        self.canvas.bind("<Button-1>", self._on_canvas_press)
+        self.canvas.bind("<B1-Motion>", self._on_canvas_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._on_canvas_release)
+        self.canvas.bind("<Motion>", self._on_canvas_motion)
 
     def _on_escape(self) -> None:
         if self._view == "settings":
@@ -945,7 +977,7 @@ class LauncherApp:
         }
 
     def _compute_layout(self, w: int, h: int) -> Dict[str, Any]:
-        layout = compute_layout(w, h)
+        layout = compute_layout(w, h, self._panel_left_ratio, self._panel_right_ratio)
         layout["form_geo"] = self._compute_form_geometry(layout["form"])
         return layout
 
@@ -1164,6 +1196,7 @@ class LauncherApp:
             return
         self.canvas.configure(cursor="")
         self.canvas.delete("ui")
+        self.canvas.delete("splitter")
         self._seq = 0
         if self._view == "settings":
             self._draw_settings()
@@ -1172,7 +1205,81 @@ class LauncherApp:
             self._draw_device_panel()
             self._draw_form_panel()
             self._draw_log_frame()
+            self._draw_splitters()
         self._draw_toast()
+
+    def _draw_splitters(self) -> None:
+        """Two draggable vertical dividers flanking the wallpaper strip."""
+        assert self._layout is not None
+        canvas = self.canvas
+        y1 = self._layout["split_top"] + 8
+        y2 = self._layout["split_bottom"] - 8
+        cy = (y1 + y2) / 2.0
+        for side, cx in (("left", self._layout["split_left_x"]),
+                         ("right", self._layout["split_right_x"])):
+            active = (self._hover_split == side or self._drag_split == side)
+            color = "#FFFFFF" if active else "#8FD8C8"
+            canvas.create_line(cx, y1 + 16, cx, y2 - 16, fill=color,
+                               width=4 if active else 3, stipple="gray50",
+                               tags=("splitter",))
+            _round_rect(canvas, cx - 5, cy - 24, cx + 5, cy + 24, 5,
+                        fill="#F4FBF8" if active else "#DFF3EC",
+                        outline="#78BBAE", width=1, tags=("splitter",))
+            canvas.create_line(cx - 1.5, cy - 10, cx - 1.5, cy + 10,
+                               fill="#4C9A8D", width=1, tags=("splitter",))
+            canvas.create_line(cx + 1.5, cy - 10, cx + 1.5, cy + 10,
+                               fill="#4C9A8D", width=1, tags=("splitter",))
+        canvas.tag_raise("splitter")
+
+    def _split_at(self, event_x: float, event_y: float) -> Optional[str]:
+        if self._layout is None or self._view != "main":
+            return None
+        if not (self._layout["split_top"] <= event_y / self._scale <= self._layout["split_bottom"]):
+            return None
+        vx = event_x / self._scale
+        if abs(vx - self._layout["split_left_x"]) <= 12:
+            return "left"
+        if abs(vx - self._layout["split_right_x"]) <= 12:
+            return "right"
+        return None
+
+    def _on_canvas_press(self, event: tk.Event) -> None:
+        side = self._split_at(event.x, event.y)
+        if side is None:
+            return
+        self._drag_split = side
+        self.canvas.configure(cursor="sb_h_double_arrow")
+
+    def _on_canvas_drag(self, event: tk.Event) -> None:
+        if self._drag_split is None or self._layout is None:
+            return
+        vw = self._layout["w"]
+        vx = event.x / self._scale
+        ratio = (vw - vx) / float(vw) if self._drag_split == "right" else vx / float(vw)
+        self._panel_left_ratio, self._panel_right_ratio = adjust_panel_ratio(
+            vw, self._drag_split, ratio,
+            self._panel_left_ratio, self._panel_right_ratio)
+        self._apply_canvas_size(self._canvas_size[0], self._canvas_size[1])
+        if self._drag_split is not None:
+            self.canvas.configure(cursor="sb_h_double_arrow")
+
+    def _on_canvas_release(self, _event: tk.Event) -> None:
+        if self._drag_split is None:
+            return
+        self._drag_split = None
+        self.canvas.configure(cursor="")
+        self._save_panel_ratios()
+
+    def _on_canvas_motion(self, event: tk.Event) -> None:
+        if self._drag_split is not None:
+            return
+        side = self._split_at(event.x, event.y)
+        if side != self._hover_split:
+            self._hover_split = side
+            self.canvas.configure(cursor="sb_h_double_arrow" if side else "")
+            self.canvas.delete("splitter")
+            if self._view == "main":
+                self._draw_splitters()
 
     def _draw_header(self) -> None:
         assert self._layout is not None
