@@ -2,6 +2,16 @@
 
 本文件记录用户可见的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Fixed
+
+- **CI 测试兼容**：`test_gui_behavior` 在无显示环境（Linux CI 无 `DISPLAY`）自动跳过 GUI 用例，在未安装 Pillow 时跳过背景缓存合成用例，修复 GitHub Actions 四个矩阵作业全部失败。
+
+### Changed
+
+- **发布包仓库规范**：本地只在 `Releases\<当前版本>\` 保留最新版发布包 exe（`*.exe` 全部忽略、不 `git add`、不进版本库），本地不保留旧版 exe；历史版本发布包随以往提交保留在 GitHub 仓库历史中；`Releases\<版本>\SHA256SUMS.txt` 随仓库跟踪。
+
 ## [1.5.4] - 2026-12-29
 
 隐藏分隔条把手，界面更干净。

@@ -80,12 +80,16 @@ class _FakeTray:
 @unittest.skipUnless(_TK_OK, "Tkinter not available")
 class CloseBehaviorTests(unittest.TestCase):
     def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as exc:
+            # Headless CI (e.g. Linux without DISPLAY) cannot create windows.
+            raise unittest.SkipTest("Tk display unavailable: %s" % exc)
         self.tmp = tempfile.TemporaryDirectory()
         self.prev_home = os.environ.get("RSH_HOME")
         os.environ["RSH_HOME"] = self.tmp.name
         self.prev_tray = gui.tray
         gui.tray = types.SimpleNamespace(TrayIcon=_FakeTray)
-        self.root = tk.Tk()
         self.app = gui.LauncherApp(self.root)
         self.app._apply_canvas_size(1220, 850)
 
@@ -196,6 +200,8 @@ class CloseBehaviorTests(unittest.TestCase):
         self.assertIsNone(self.app._drag_split)
 
     def test_background_caches_avoid_repeated_composition(self):
+        if not gui._PIL_OK:
+            self.skipTest("Pillow not installed (background compositing disabled)")
         calls = {"full": 0, "fast": 0}
         orig_full = self.app._compose_background
         orig_fast = self.app._background_photo_fast

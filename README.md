@@ -129,8 +129,9 @@ pwsh -File scripts\run_tests.ps1
 ## 版本管理
 
 - 语义化版本：`MAJOR.MINOR.PATCH`，版本号唯一来源是 `scripts/agent_ssh/__init__.py`；
-- 每个版本对应一个 annotated tag（如 `v1.5.0`）和 `docs/CHANGELOG.md` 条目；
-- 正式安装包按版本归档到 `Releases\<版本>\`（含 `SHA256SUMS.txt`）并随版本标签提交；中间构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`）不进 Git。
+- 每个版本对应一个 annotated tag（如 `v1.5.4`）和 `docs/CHANGELOG.md` 条目；
+- **发布包规范**：本地只保留**最新版**发布包 exe 在 `Releases\<当前版本>\` 文件夹内（`*.exe` 已被 `.gitignore` 忽略，**不 `git add`、不进版本库**）；历史版本发布包随以往提交保留在 GitHub 仓库历史中，本地不保留旧版 exe；各版本 `Releases\<版本>\SHA256SUMS.txt` 随仓库跟踪；
+- 中间构建产物（`packaging/build/`、`packaging/dist/`、`packaging/dist-inno/`）不进 Git。
 
 ## 许可证
 

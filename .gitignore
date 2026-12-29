@@ -5,15 +5,18 @@ __pycache__/
 .venv/
 venv/
 
-# --- 构建产物（中间产物不进仓库；正式安装包按版本归档到 Releases\）---
+# --- 构建产物（中间产物不进仓库）---
 packaging/build/
 packaging/dist/
 packaging/dist-inno/
 /rsh-setup-*.exe
 *.exe
 *.zip
-# 旧版本安装包归档在 Releases\ 不入库；仅跟踪当前最新发布版的安装包
-!Releases/1.5.4/rsh-setup-1.5.4.exe
+
+# --- 发布包仓库规范 ---
+# 1. 本地 Releases\<当前版本>\ 只保留最新版发布包 exe，留在文件夹里，不 git add、不纳入版本库
+# 2. 历史版本发布包由以往提交保留在 GitHub 仓库历史中，本地不保留旧版 exe
+# 3. Releases\<版本>\SHA256SUMS.txt 与源码一起随仓库跟踪
 
 # --- 测试 / 静态检查缓存 ---
 .pytest_cache/
